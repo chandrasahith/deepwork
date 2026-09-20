@@ -1,15 +1,34 @@
-import { useState } from "react";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
 
-type Screen = "welcome" | "home" | "work" | "tasks" | "timer" | "applications";
+type Screen = "welcome" | "home" | "work" | "tasks" | "timer" | "applications" | "session";
 
 function App() {
   const [screen, setScreen] = useState<Screen>("welcome");
   const [hours, setHours] = useState(0);
 const [minutes, setMinutes] = useState(40);
 const [seconds, setSeconds] = useState(0);
+const [sessionSeconds, setSessionSeconds] = useState(0);
+useEffect(() => {
+  if (screen !== "session" || sessionSeconds <= 0) {
+    return;
+  }
+
+  const timer = window.setInterval(() => {
+    setSessionSeconds((current) => {
+      if (current <= 1) {
+        return 0;
+      }
+
+      return current - 1;
+    });
+  }, 1000);
+
+  return () => {
+    window.clearInterval(timer);
+  };
+}, [screen, sessionSeconds]);
 const [applications, setApplications] = useState<string[]>([]);
 const changeHours = (amount: number) => {
   setHours((current) => {
@@ -97,7 +116,12 @@ if (screen === "timer") {
 
       <div className="timer-picker">
         <div className="timer-wheels">
-
+         <button
+  className="timer-continue"
+  onClick={() => setScreen("applications")}
+>
+  Continue 
+</button>
           <div
             className="timer-column"
             onWheel={(event) => {
@@ -107,12 +131,7 @@ if (screen === "timer") {
             <div className="timer-number faded">
               {hours > 0 ? String(hours - 1).padStart(2, "0") : ""}
             </div>
-            <button
-  className="timer-continue"
-  onClick={() => setScreen("applications")}
->
-  Continue 
-</button>
+           
             <input
   className="timer-number selected timer-input"
   value={String(hours).padStart(2, "0")}
@@ -252,11 +271,64 @@ if (screen === "applications") {
 </button>
 </div>
 
-<button className="start-work-button">
+<button
+  className="start-work-button"
+  onClick={() => {
+    const totalSeconds =
+      hours * 3600 +
+      minutes * 60 +
+      seconds;
+
+    setSessionSeconds(totalSeconds);
+    setScreen("session");
+  }}
+>
   Start Work
 </button>
 
         
+      </div>
+    </main>
+  );
+}
+if (screen === "session") {
+  const sessionHours = Math.floor(sessionSeconds / 3600);
+  const sessionMinutes = Math.floor((sessionSeconds % 3600) / 60);
+  const sessionRemainingSeconds = sessionSeconds % 60;
+
+  return (
+    <main className="session-screen">
+      <div className="session-content">
+        <p className="session-label">Deepwork</p>
+
+        <div
+  className={`session-time ${
+    sessionSeconds === 0 ? "session-complete" : ""
+  }`}
+>
+          {String(sessionHours).padStart(2, "0")}:
+          {String(sessionMinutes).padStart(2, "0")}:
+          {String(sessionRemainingSeconds).padStart(2, "0")}
+        </div>
+
+        {sessionSeconds > 0 ? (
+  <p className="session-status">
+    You're in a work session.
+  </p>
+) : (
+  <>
+    <p className="session-status">
+      Your planned work time is complete.
+    </p>
+
+    <button
+      className="end-session-button"
+      onClick={() => setScreen("home")}
+    >
+      Done
+    </button>
+  </>
+)}
       </div>
     </main>
   );
