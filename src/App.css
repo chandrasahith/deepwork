@@ -445,3 +445,59 @@ body {
 .session-complete {
   opacity: 0.45;
 }
+.session-screen {
+  width: 100%;
+  height: 100%;
+  background: #050505;
+  color: #f2f2f2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.session-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.session-label {
+  margin: 0 0 30px;
+  color: #777;
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.session-time {
+  font-size: 96px;
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -3px;
+}
+
+.session-status {
+  margin: 24px 0 40px;
+  color: #777;
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.session-complete {
+  opacity: 0.45;
+}
+
+.end-session-button {
+  border: none;
+  background: transparent;
+  color: #8f8f8f;
+  font-family: inherit;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 8px 12px;
+  transition: opacity 0.2s ease;
+}
+
+.end-session-button:hover {
+  opacity: 0.55;
+}

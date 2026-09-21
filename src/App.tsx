@@ -3,13 +3,21 @@ import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
 
 type Screen = "welcome" | "home" | "work" | "tasks" | "timer" | "applications" | "session";
-
+type Application = {
+  name: string;
+  path: string;
+};
 function App() {
   const [screen, setScreen] = useState<Screen>("welcome");
   const [hours, setHours] = useState(0);
 const [minutes, setMinutes] = useState(40);
 const [seconds, setSeconds] = useState(0);
 const [sessionSeconds, setSessionSeconds] = useState(0);
+const [applications, setApplications] = useState<string[]>([]);
+const [availableApplications, setAvailableApplications] =
+  useState<Application[]>([]);
+  const [showApplicationPicker, setShowApplicationPicker] =
+  useState(false);
 useEffect(() => {
   if (screen !== "session" || sessionSeconds <= 0) {
     return;
@@ -28,8 +36,8 @@ useEffect(() => {
   return () => {
     window.clearInterval(timer);
   };
-}, [screen, sessionSeconds]);
-const [applications, setApplications] = useState<string[]>([]);
+}, [screen]);
+[screen, sessionSeconds];
 const changeHours = (amount: number) => {
   setHours((current) => {
     const next = current + amount;
@@ -115,13 +123,14 @@ if (screen === "timer") {
       </button>
 
       <div className="timer-picker">
+        <button
+        className="timer-continue"
+        onClick={() => setScreen("applications")}
+      >
+        Continue
+      </button>
         <div className="timer-wheels">
-         <button
-  className="timer-continue"
-  onClick={() => setScreen("applications")}
->
-  Continue 
-</button>
+         
           <div
             className="timer-column"
             onWheel={(event) => {
@@ -274,14 +283,18 @@ if (screen === "applications") {
 <button
   className="start-work-button"
   onClick={() => {
-    const totalSeconds =
-      hours * 3600 +
-      minutes * 60 +
-      seconds;
+  const totalSeconds =
+    hours * 3600 +
+    minutes * 60 +
+    seconds;
 
-    setSessionSeconds(totalSeconds);
-    setScreen("session");
-  }}
+  if (totalSeconds <= 0) {
+    return;
+  }
+
+  setSessionSeconds(totalSeconds);
+  setScreen("session");
+}}
 >
   Start Work
 </button>
@@ -312,9 +325,36 @@ if (screen === "session") {
         </div>
 
         {sessionSeconds > 0 ? (
-  <p className="session-status">
-    You're in a work session.
-  </p>
+  <>
+    <p className="session-status">
+      You're in a work session.
+    </p>
+
+    {applications.length > 0 && (
+      <div className="session-applications">
+        <p>Applications</p>
+
+        {applications.map((application) => (
+          <span
+            className="session-application"
+            key={application}
+          >
+            {application.split("\\").pop()}
+          </span>
+        ))}
+      </div>
+    )}
+
+    <button
+      className="end-session-button"
+      onClick={() => {
+        setSessionSeconds(0);
+        setScreen("home");
+      }}
+    >
+      End session
+    </button>
+  </>
 ) : (
   <>
     <p className="session-status">
