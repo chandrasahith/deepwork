@@ -2,6 +2,23 @@ use std::process::Command;
 use serde::Serialize;
 use std::fs;
 use std::path::PathBuf;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow,
+    GetWindowTextW,
+    GetWindowThreadProcessId,
+};
+
+use windows::Win32::System::Threading::{
+    OpenProcess,
+    QueryFullProcessImageNameW,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::System::ProcessStatus::{
+    EnumProcesses,
+};
+use uiautomation::actions::SelectionItem;
+use uiautomation::patterns::UISelectionItemPattern;
+use uiautomation::UIAutomation;
 #[tauri::command]
 fn open_apps_folder() -> Result<(), String> {
     Command::new("explorer.exe")
@@ -11,7 +28,171 @@ fn open_apps_folder() -> Result<(), String> {
 
     Ok(())
 }
+#[tauri::command]
+fn get_active_window() -> Result<String, String> {
+    let window = unsafe { GetForegroundWindow() };
 
+    if window.0.is_null() {
+        return Err("No foreground window found".to_string());
+    }
+
+    let mut buffer = [0u16; 512];
+
+    let length = unsafe {
+        GetWindowTextW(window, &mut buffer)
+    };
+
+    if length == 0 {
+        return Ok("Unknown".to_string());
+    }
+
+    Ok(String::from_utf16_lossy(&buffer[..length as usize]))
+}
+#[tauri::command]
+fn get_active_application() -> Result<String, String> {
+    let window = unsafe { GetForegroundWindow() };
+
+    if window.0.is_null() {
+        return Err("No foreground window found".to_string());
+    }
+
+    let mut process_id = 0u32;
+
+    unsafe {
+        GetWindowThreadProcessId(window, Some(&mut process_id));
+    }
+
+    if process_id == 0 {
+        return Err("Could not get process ID".to_string());
+    }
+
+    let process = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION,
+            false,
+            process_id,
+        )
+    }
+    .map_err(|error| error.to_string())?;
+
+    let mut buffer = [0u16; 1024];
+    let mut size = buffer.len() as u32;
+
+    unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            windows::Win32::System::Threading::PROCESS_NAME_FORMAT(0),
+            windows::core::PWSTR(buffer.as_mut_ptr()),
+            &mut size,
+        )
+    }
+    .map_err(|error| error.to_string())?;
+
+    Ok(String::from_utf16_lossy(&buffer[..size as usize]))
+}
+#[tauri::command]
+fn select_active_application() -> Result<String, String> {
+    let window = unsafe { GetForegroundWindow() };
+
+    if window.0.is_null() {
+        return Err("No foreground window found".to_string());
+    }
+
+    let mut process_id = 0u32;
+
+    unsafe {
+        GetWindowThreadProcessId(window, Some(&mut process_id));
+    }
+
+    if process_id == 0 {
+        return Err("Could not get process ID".to_string());
+    }
+
+    let process = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION,
+            false,
+            process_id,
+        )
+    }
+    .map_err(|error| error.to_string())?;
+
+    let mut buffer = [0u16; 1024];
+    let mut size = buffer.len() as u32;
+
+    unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            windows::Win32::System::Threading::PROCESS_NAME_FORMAT(0),
+            windows::core::PWSTR(buffer.as_mut_ptr()),
+            &mut size,
+        )
+    }
+    .map_err(|error| error.to_string())?;
+
+    Ok(String::from_utf16_lossy(&buffer[..size as usize]))
+}
+#[tauri::command]
+fn get_running_applications() -> Result<Vec<RunningApplication>, String> {
+    let mut process_ids = vec![0u32; 4096];
+    let mut bytes_returned = 0u32;
+
+    unsafe {
+        EnumProcesses(
+            process_ids.as_mut_ptr(),
+            (process_ids.len() * std::mem::size_of::<u32>()) as u32,
+            &mut bytes_returned,
+        )
+    }
+    .map_err(|error| error.to_string())?;
+
+    let count =
+        bytes_returned as usize / std::mem::size_of::<u32>();
+
+    process_ids.truncate(count);
+
+    let mut applications = Vec::new();
+
+    for process_id in process_ids {
+        if process_id == 0 {
+            continue;
+        }
+
+        let process = match unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION,
+                false,
+                process_id,
+            )
+        } {
+            Ok(process) => process,
+            Err(_) => continue,
+        };
+
+        let mut buffer = [0u16; 1024];
+        let mut size = buffer.len() as u32;
+
+        let result = unsafe {
+            QueryFullProcessImageNameW(
+                process,
+                windows::Win32::System::Threading::PROCESS_NAME_FORMAT(0),
+                windows::core::PWSTR(buffer.as_mut_ptr()),
+                &mut size,
+            )
+        };
+
+        if result.is_err() {
+            continue;
+        }
+
+        applications.push(RunningApplication {
+            process_id,
+            path: String::from_utf16_lossy(&buffer[..size as usize]),
+        });
+    }
+
+    Ok(applications)
+}
 #[tauri::command]
 fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
@@ -19,6 +200,11 @@ fn greet(name: &str) -> String {
 #[derive(Serialize)]
 struct Application {
     name: String,
+    path: String,
+}
+#[derive(Serialize)]
+struct RunningApplication {
+    process_id: u32,
     path: String,
 }
 
@@ -93,7 +279,33 @@ fn list_applications() -> Vec<Application> {
 
     applications
 }
+#[tauri::command]
+fn get_selected_app() -> Result<String, String> {
+    std::thread::spawn(|| {
+        let automation =
+            UIAutomation::new().map_err(|error| error.to_string())?;
 
+        let element = automation
+            .get_focused_element()
+            .map_err(|error| error.to_string())?;
+
+        let pattern = element
+            .get_pattern::<UISelectionItemPattern>()
+            .map_err(|error| error.to_string())?;
+
+        let selected = pattern
+            .is_selected()
+            .map_err(|error| error.to_string())?;
+
+        if !selected {
+            return Err("Focused item is not selected".to_string());
+        }
+
+        element.get_name().map_err(|error| error.to_string())
+    })
+    .join()
+    .map_err(|_| "UI Automation thread panicked".to_string())?
+}
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -103,7 +315,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             open_apps_folder,
-            list_applications
+            list_applications,
+            get_active_window,
+            get_active_application,
+            get_running_applications,
+            select_active_application,
+            get_selected_app
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

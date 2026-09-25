@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./App.css";
 
 type Screen = "welcome" | "home" | "work" | "tasks" | "timer" | "applications" | "session";
@@ -10,8 +11,8 @@ type Application = {
 function App() {
   const [screen, setScreen] = useState<Screen>("welcome");
   const [hours, setHours] = useState(0);
-const [minutes, setMinutes] = useState(40);
-const [seconds, setSeconds] = useState(0);
+const [minutes, setMinutes] = useState(0);
+const [seconds, setSeconds] = useState(3);
 const [sessionSeconds, setSessionSeconds] = useState(0);
 const [applications, setApplications] = useState<string[]>([]);
 const [availableApplications, setAvailableApplications] =
@@ -35,6 +36,31 @@ useEffect(() => {
 
   return () => {
     window.clearInterval(timer);
+  };
+}, [screen]);
+useEffect(() => {
+  if (screen !== "session") {
+    return;
+  }
+
+  const checkActiveWindow = async () => {
+    try {
+      const activeApplication = await invoke<string>(
+  "get_active_application"
+);
+
+console.log("Active application:", activeApplication);
+    } catch (error) {
+      console.error("Failed to get active window:", error);
+    }
+  };
+
+  checkActiveWindow();
+
+  const interval = window.setInterval(checkActiveWindow, 1000);
+
+  return () => {
+    window.clearInterval(interval);
   };
 }, [screen]);
 [screen, sessionSeconds];
@@ -256,24 +282,126 @@ if (screen === "applications") {
       </button>
 
       <div className="applications-content">
-        <p className="eyebrow">Applications</p>
+        
 
         <h1>What will you use?</h1>
 
         <p className="description">
-          Choose the applications you want to stay focused in.
+          Choose the applications you want to work
         </p>
+{applications.length > 0 && (
+  <section className="selected-apps-section">
+    <div className="selected-apps-heading">
+      <div>
+        <h2>Selected applications</h2>
+        <p>
+          {applications.length}{" "}
+          {applications.length === 1 ? "app" : "apps"} ready for your session
+        </p>
+      </div>
 
+      <button
+        className="clear-apps-button"
+        onClick={() => setApplications([])}
+      >
+        Clear all
+      </button>
+    </div>
+
+    <div className="selected-apps-grid">
+      {applications.map((application) => {
+        const appName = application
+          .split("\\")
+          .pop()
+          ?.replace(/\.exe$/i, "")
+          .replace(/\.Root$/i, "") || application;
+
+        return (
+          <div
+            className="selected-app-card"
+            key={application}
+          >
+            <div className="selected-app-icon">
+              {appName.charAt(0).toUpperCase()}
+            </div>
+
+            <div className="selected-app-info">
+              <span className="selected-app-name">
+                {appName}
+              </span>
+              
+            </div>
+
+            <button
+              className="remove-app-button"
+              aria-label={`Remove ${appName}`}
+              title={`Remove ${appName}`}
+              onClick={() => {
+                setApplications((current) =>
+                  current.filter(
+                    (item) => item !== application
+                  )
+                );
+              }}
+            >
+              ×
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  </section>
+)}
         <div className="application-picker">
 <button
   className="add-application"
   onClick={async () => {
-    try {
-      await invoke("open_apps_folder");
-    } catch (error) {
-      console.error(error);
+  let intervalId: number | undefined;
+  let timeoutId: number | undefined;
+  let checking = false;
+
+  const stopWatching = () => {
+    if (intervalId !== undefined) {
+      window.clearInterval(intervalId);
+      intervalId = undefined;
     }
-  }}
+
+    if (timeoutId !== undefined) {
+      window.clearTimeout(timeoutId);
+      timeoutId = undefined;
+    }
+  };
+
+  try {
+    await invoke("open_apps_folder");
+
+    intervalId = window.setInterval(async () => {
+      if (checking) return;
+
+      checking = true;
+
+      try {
+        const name = await invoke<string>("get_selected_app");
+
+        if (name) {
+          setApplications((current) =>
+            current.includes(name) ? current : [...current, name]
+          );
+        }
+      } catch (error) {
+        console.log("Selection read failed:", error);
+      } finally {
+        checking = false;
+      }
+    }, 2000);
+
+    timeoutId = window.setTimeout(stopWatching, 120_000);
+  } catch (error) {
+    stopWatching();
+    console.error("Could not open AppsFolder:", error);
+  }
+}}
+
 >
   <span className="add-application-icon">+</span>
   <span>Add an application</span>
