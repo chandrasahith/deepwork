@@ -1,6 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  isPermissionGranted,
+  requestPermission,
+  sendNotification,
+} from "@tauri-apps/plugin-notification";
 import "./App.css";
 
 type Screen = "welcome" | "home" | "work" | "tasks" | "timer" | "applications" | "session";
@@ -9,61 +14,181 @@ type Application = {
   path: string;
 };
 function App() {
+    
+    const warningSentRef = useRef(false);
   const [screen, setScreen] = useState<Screen>("welcome");
   const [hours, setHours] = useState(0);
 const [minutes, setMinutes] = useState(0);
-const [seconds, setSeconds] = useState(3);
+const [seconds, setSeconds] = useState(5);
 const [sessionSeconds, setSessionSeconds] = useState(0);
 const [applications, setApplications] = useState<string[]>([]);
+const [isFocusPaused, setIsFocusPaused] = useState(false);
 const [availableApplications, setAvailableApplications] =
   useState<Application[]>([]);
   const [showApplicationPicker, setShowApplicationPicker] =
   useState(false);
-useEffect(() => {
-  if (screen !== "session" || sessionSeconds <= 0) {
-    return;
-  }
-
-  const timer = window.setInterval(() => {
-    setSessionSeconds((current) => {
-      if (current <= 1) {
-        return 0;
-      }
-
-      return current - 1;
-    });
-  }, 1000);
-
-  return () => {
-    window.clearInterval(timer);
-  };
-}, [screen]);
-useEffect(() => {
-  if (screen !== "session") {
-    return;
-  }
-
-  const checkActiveWindow = async () => {
-    try {
-      const activeApplication = await invoke<string>(
-  "get_active_application"
+  const [searchQuery, setSearchQuery] = useState("");
+  const filteredApplications = availableApplications.filter((app) =>
+  app.name.toLowerCase().includes(searchQuery.toLowerCase())
 );
 
-console.log("Active application:", activeApplication);
+useEffect(() => {
+  if (screen !== "session") {
+    setIsFocusPaused(false);
+    return;
+  }
+
+  if (applications.length === 0) {
+    setIsFocusPaused(false);
+    return;
+  }
+
+  let checking = false;
+
+  const normalizeAppName = (name: string) => {
+    const fileName = name
+      .split(/[\\/]/)
+      .pop() ?? name;
+
+    const normalized = fileName
+      .replace(/\.exe$/i, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+
+    const aliases: Record<string, string> = {
+      calculator: "calculator",
+      calculatorapp: "calculator",
+      googlechrome: "chrome",
+      chrome: "chrome",
+      microsoftedge: "msedge",
+      msedge: "msedge",
+    };
+
+    return aliases[normalized] ?? normalized;
+  };
+
+  const checkActiveApplication = async () => {
+    if (checking) return;
+
+    checking = true;
+
+    try {
+      const activeApplication = await invoke<string>(
+        "get_active_application"
+      );
+
+      // Rust returns: window title | executable path
+      const [activeTitle = "", activePath = ""] =
+        activeApplication.split("|");
+
+      const activeNames = [
+        normalizeAppName(activeTitle),
+        normalizeAppName(activePath),
+      ].filter(Boolean);
+
+      const isAllowed = applications.some((app) => {
+        const selectedName = normalizeAppName(app);
+
+        return activeNames.some((activeName) =>
+          activeName === selectedName ||
+          activeName.includes(selectedName) ||
+          selectedName.includes(activeName)
+        );
+      });
+
+      setIsFocusPaused(!isAllowed);
+
+      console.log("Active window title:", activeTitle);
+      console.log("Active executable path:", activePath);
+      console.log("Selected applications:", applications);
+      console.log("Allowed app active:", isAllowed);
     } catch (error) {
-      console.error("Failed to get active window:", error);
+      console.error("Failed to check active application:", error);
+    } finally {
+      checking = false;
     }
   };
 
-  checkActiveWindow();
+  checkActiveApplication();
 
-  const interval = window.setInterval(checkActiveWindow, 1000);
+  const interval = window.setInterval(
+    checkActiveApplication,
+    1000
+  );
 
   return () => {
     window.clearInterval(interval);
   };
-}, [screen]);
-[screen, sessionSeconds];
+}, [screen, applications]);
+useEffect(() => {
+  const shouldNotify =
+    screen === "session" &&
+    sessionSeconds > 0 &&
+    isFocusPaused;
+
+  console.log("Focus notification check:", {
+    screen,
+    sessionSeconds,
+    isFocusPaused,
+    shouldNotify,
+  });
+
+  if (!shouldNotify) {
+    warningSentRef.current = false;
+    return;
+  }
+
+  if (warningSentRef.current) {
+    return;
+  }
+
+  warningSentRef.current = true;
+
+  const showNotification = async () => {
+    let permissionGranted = await isPermissionGranted();
+
+    console.log("Notification permission:", permissionGranted);
+
+    if (!permissionGranted) {
+      permissionGranted =
+        (await requestPermission()) === "granted";
+    }
+
+    console.log("Permission after request:", permissionGranted);
+
+    if (permissionGranted) {
+      sendNotification({
+        title: "Focus paused",
+        body: "Return to a selected app to continue your session.",
+      });
+      console.log("Notification sent");
+    }
+  };
+
+  showNotification().catch((error) => {
+    console.error("Could not send focus notification:", error);
+  });
+}, [screen, sessionSeconds > 0, isFocusPaused]);
+
+useEffect(() => {
+  if (
+    screen !== "session" ||
+    sessionSeconds <= 0 ||
+    isFocusPaused
+  ) {
+    return;
+  }
+
+  const countdownInterval = window.setInterval(() => {
+    setSessionSeconds((current) =>
+      current > 0 ? current - 1 : 0
+    );
+  }, 1000);
+
+  return () => {
+    window.clearInterval(countdownInterval);
+  };
+}, [screen, sessionSeconds > 0, isFocusPaused]);
 const changeHours = (amount: number) => {
   setHours((current) => {
     const next = current + amount;
@@ -352,82 +477,155 @@ if (screen === "applications") {
     </div>
   </section>
 )}
-        <div className="application-picker">
-<button
-  className="add-application"
-  onClick={async () => {
-  let intervalId: number | undefined;
-  let timeoutId: number | undefined;
-  let checking = false;
+<div className="application-picker">
+  <button
+    className="add-application"
+    onClick={async () => {
+      setSearchQuery("");
+setShowApplicationPicker(true);
 
-  const stopWatching = () => {
-    if (intervalId !== undefined) {
-      window.clearInterval(intervalId);
-      intervalId = undefined;
-    }
-
-    if (timeoutId !== undefined) {
-      window.clearTimeout(timeoutId);
-      timeoutId = undefined;
-    }
-  };
-
-  try {
-    await invoke("open_apps_folder");
-
-    intervalId = window.setInterval(async () => {
-      if (checking) return;
-
-      checking = true;
+      if (availableApplications.length > 0) {
+        return;
+      }
 
       try {
-        const name = await invoke<string>("get_selected_app");
-
-        if (name) {
-          setApplications((current) =>
-            current.includes(name) ? current : [...current, name]
-          );
-        }
+        const apps = await invoke<Application[]>("list_applications");
+        setAvailableApplications(apps);
       } catch (error) {
-        console.log("Selection read failed:", error);
-      } finally {
-        checking = false;
+        console.error("Could not load applications:", error);
+        window.alert(`Could not load applications: ${error}`);
+        setShowApplicationPicker(false);
       }
-    }, 2000);
+    }}
+  >
+    <span className="add-application-icon">+</span>
+    <span>Add an application</span>
+  </button>
 
-    timeoutId = window.setTimeout(stopWatching, 120_000);
-  } catch (error) {
-    stopWatching();
-    console.error("Could not open AppsFolder:", error);
-  }
-}}
+{showApplicationPicker && (
+  <div className="app-picker-overlay">
+    <div className="app-picker-modal">
+      <div className="app-picker-header">
+        <div>
+          <h2>Choose applications</h2>
+          <p>Select the apps you want for your work session.</p>
+        </div>
 
->
-  <span className="add-application-icon">+</span>
-  <span>Add an application</span>
-</button>
-</div>
+        <button
+          className="app-picker-close"
+          onClick={() => setShowApplicationPicker(false)}
+          aria-label="Close application picker"
+        >
+          ×
+        </button>
+      </div>
+
+      <div className="app-picker-search">
+        <span className="app-picker-search-icon">⌕</span>
+
+        <input
+          type="text"
+          placeholder="Search applications..."
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+      </div>
+
+      <div className="app-picker-list">
+        {filteredApplications.map((app) => {
+          const isSelected = applications.includes(app.name);
+
+          return (
+            <button
+              key={app.path}
+              className={`app-picker-item ${
+                isSelected ? "selected" : ""
+              }`}
+              onClick={() => {
+                setApplications((current) =>
+                  current.includes(app.name)
+                    ? current.filter((name) => name !== app.name)
+                    : [...current, app.name]
+                );
+              }}
+            >
+              <span className="app-picker-item-icon">
+                {app.name.charAt(0).toUpperCase()}
+              </span>
+
+              <span className="app-picker-item-name">
+                {app.name}
+              </span>
+
+              <span
+                className={`app-picker-check ${
+                  isSelected ? "checked" : ""
+                }`}
+              >
+                {isSelected ? "✓" : "+"}
+              </span>
+            </button>
+          );
+        })}
+
+        {filteredApplications.length === 0 && (
+          <p className="app-picker-empty">
+            {searchQuery
+              ? "No matching applications found."
+              : "No applications were found."}
+          </p>
+        )}
+      </div>
+
+      <div className="app-picker-footer">
+        <span>{applications.length} selected</span>
+
+        <button
+          className="app-picker-done"
+          onClick={() => setShowApplicationPicker(false)}
+        >
+          Done
+        </button>
+      </div>
+    </div>
+  </div>
+)}
 
 <button
   className="start-work-button"
-  onClick={() => {
-  const totalSeconds =
-    hours * 3600 +
-    minutes * 60 +
-    seconds;
+  onClick={async () => {
+    const totalSeconds =
+      hours * 3600 +
+      minutes * 60 +
+      seconds;
 
-  if (totalSeconds <= 0) {
-    return;
-  }
+    if (totalSeconds <= 0) {
+      return;
+    }
 
-  setSessionSeconds(totalSeconds);
-  setScreen("session");
-}}
+    try {
+      for (const application of applications) {
+        await invoke("launch_application", {
+          appName: application,
+        });
+      }
+
+      setSessionSeconds(totalSeconds);
+      setScreen("session");
+    } catch (error) {
+      console.error("Failed to launch selected application:", error);
+
+      window.alert(
+        `Could not launch a selected application: ${error}`
+      );
+    }
+  }}
 >
   Start Work
 </button>
 
         
+      </div>
       </div>
     </main>
   );
@@ -454,10 +652,16 @@ if (screen === "session") {
 
         {sessionSeconds > 0 ? (
   <>
-    <p className="session-status">
-      You're in a work session.
+        {isFocusPaused && (
+  <div className="focus-warning">
+    <strong>Focus paused</strong>
+    <p>
+      Return to a selected app to continue your session.
     </p>
+  </div>
+)}
 
+    {/* Keep the rest of your existing session content here */}
     {applications.length > 0 && (
       <div className="session-applications">
         <p>Applications</p>
@@ -474,14 +678,16 @@ if (screen === "session") {
     )}
 
     <button
-      className="end-session-button"
-      onClick={() => {
-        setSessionSeconds(0);
-        setScreen("home");
-      }}
-    >
-      End session
-    </button>
+  className="end-session-button"
+  onClick={() => {
+  setSessionSeconds(0);
+  setIsFocusPaused(false);
+  setApplications([]);
+  setScreen("home");
+}}
+>
+  End session
+</button>
   </>
 ) : (
   <>
@@ -490,11 +696,17 @@ if (screen === "session") {
     </p>
 
     <button
-      className="end-session-button"
-      onClick={() => setScreen("home")}
-    >
-      Done
-    </button>
+  className="end-session-button"
+  onClick={() => {
+  setSessionSeconds(0);
+  setIsFocusPaused(false);
+  setApplications([]);
+  setScreen("home");
+}}
+>
+  Done
+</button>
+
   </>
 )}
       </div>
@@ -571,26 +783,28 @@ if (screen === "work") {
     );
   }
 
-  return (
-    <main
-      className="welcome"
-      onMouseMove={handleMouseMove}
-      onClick={() => navigateTo("home")}
-      style={{
-        background: `radial-gradient(
-          circle 280px at ${mousePosition.x}% ${mousePosition.y}%,
-          #202123 0%,
-          #171819 100%
-        )`,
-      }}
-    >
-      <p>welcome Sahith,</p>
 
-      <button className="start-work">
-        lets get into the work
-      </button>
-    </main>
-  );
+
+return (
+  <main
+    className="welcome"
+    onMouseMove={handleMouseMove}
+    onClick={() => navigateTo("home")}
+    style={{
+      background: `radial-gradient(
+        circle 280px at ${mousePosition.x}% ${mousePosition.y}%,
+        #202123 0%,
+        #171819 100%
+      )`,
+    }}
+  >
+    <p>welcome Sahith,</p>
+
+    <button className="start-work">
+      lets get into the work
+    </button>
+  </main>
+);
 }
 
 export default App;

@@ -16,9 +16,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::ProcessStatus::{
     EnumProcesses,
 };
-use uiautomation::actions::SelectionItem;
-use uiautomation::patterns::UISelectionItemPattern;
-use uiautomation::UIAutomation;
+
 #[tauri::command]
 fn open_apps_folder() -> Result<(), String> {
     Command::new("explorer.exe")
@@ -42,11 +40,25 @@ fn get_active_window() -> Result<String, String> {
         GetWindowTextW(window, &mut buffer)
     };
 
-    if length == 0 {
-        return Ok("Unknown".to_string());
+    let title = if length == 0 {
+        "Unknown".to_string()
+    } else {
+        String::from_utf16_lossy(&buffer[..length as usize])
+    };
+
+    let mut process_id = 0u32;
+
+    unsafe {
+        GetWindowThreadProcessId(window, Some(&mut process_id));
     }
 
-    Ok(String::from_utf16_lossy(&buffer[..length as usize]))
+    println!(
+        "Foreground window: title='{}', process_id={}",
+        title,
+        process_id
+    );
+
+    Ok(title)
 }
 #[tauri::command]
 fn get_active_application() -> Result<String, String> {
@@ -56,6 +68,22 @@ fn get_active_application() -> Result<String, String> {
         return Err("No foreground window found".to_string());
     }
 
+    // Get the foreground window title.
+    let mut title_buffer = [0u16; 512];
+
+    let title_length = unsafe {
+        GetWindowTextW(window, &mut title_buffer)
+    };
+
+    let title = if title_length > 0 {
+        String::from_utf16_lossy(
+            &title_buffer[..title_length as usize]
+        )
+    } else {
+        String::new()
+    };
+
+    // Get the foreground window's process ID.
     let mut process_id = 0u32;
 
     unsafe {
@@ -66,6 +94,7 @@ fn get_active_application() -> Result<String, String> {
         return Err("Could not get process ID".to_string());
     }
 
+    // Get the executable path.
     let process = unsafe {
         OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION,
@@ -75,20 +104,24 @@ fn get_active_application() -> Result<String, String> {
     }
     .map_err(|error| error.to_string())?;
 
-    let mut buffer = [0u16; 1024];
-    let mut size = buffer.len() as u32;
+    let mut path_buffer = [0u16; 1024];
+    let mut size = path_buffer.len() as u32;
 
     unsafe {
         QueryFullProcessImageNameW(
             process,
             windows::Win32::System::Threading::PROCESS_NAME_FORMAT(0),
-            windows::core::PWSTR(buffer.as_mut_ptr()),
+            windows::core::PWSTR(path_buffer.as_mut_ptr()),
             &mut size,
         )
     }
     .map_err(|error| error.to_string())?;
 
-    Ok(String::from_utf16_lossy(&buffer[..size as usize]))
+    let executable_path =
+        String::from_utf16_lossy(&path_buffer[..size as usize]);
+
+    // Return both values, separated by a pipe.
+    Ok(format!("{}|{}", title, executable_path))
 }
 #[tauri::command]
 fn select_active_application() -> Result<String, String> {
@@ -246,71 +279,110 @@ fn scan_directory(
     }
 }
 #[tauri::command]
-fn list_applications() -> Vec<Application> {
-    let mut applications = Vec::new();
-
-    if let Ok(app_data) = std::env::var("APPDATA") {
-        scan_directory(
-            PathBuf::from(app_data)
-                .join("Microsoft")
-                .join("Windows")
-                .join("Start Menu")
-                .join("Programs"),
-            &mut applications,
-        );
-    }
-
-    if let Ok(program_data) = std::env::var("PROGRAMDATA") {
-        scan_directory(
-            PathBuf::from(program_data)
-                .join("Microsoft")
-                .join("Windows")
-                .join("Start Menu")
-                .join("Programs"),
-            &mut applications,
-        );
-    }
-
-    applications.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
-    });
-
-    applications
-}
-#[tauri::command]
-fn get_selected_app() -> Result<String, String> {
-    std::thread::spawn(|| {
-        let automation =
-            UIAutomation::new().map_err(|error| error.to_string())?;
-
-        let element = automation
-            .get_focused_element()
+async fn list_applications() -> Result<Vec<Application>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let output = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress",
+            ])
+            .output()
             .map_err(|error| error.to_string())?;
 
-        let pattern = element
-            .get_pattern::<UISelectionItemPattern>()
-            .map_err(|error| error.to_string())?;
-
-        let selected = pattern
-            .is_selected()
-            .map_err(|error| error.to_string())?;
-
-        if !selected {
-            return Err("Focused item is not selected".to_string());
+        if !output.status.success() {
+            return Err("Could not retrieve Windows app list".to_string());
         }
 
-        element.get_name().map_err(|error| error.to_string())
+        let data: serde_json::Value =
+            serde_json::from_slice(&output.stdout)
+                .map_err(|error| error.to_string())?;
+
+        let entries = match data {
+            serde_json::Value::Array(entries) => entries,
+            serde_json::Value::Object(_) => vec![data],
+            _ => return Err("Unexpected Windows app list".to_string()),
+        };
+
+        let mut applications = Vec::new();
+
+        for entry in entries {
+            let name = entry
+                .get("Name")
+                .and_then(|value| value.as_str());
+
+            let app_id = entry
+                .get("AppID")
+                .and_then(|value| value.as_str());
+
+            if let (Some(name), Some(app_id)) = (name, app_id) {
+                applications.push(Application {
+                    name: name.to_string(),
+                    path: app_id.to_string(),
+                });
+            }
+        }
+
+        applications.sort_by(|a, b| {
+            a.name.to_lowercase().cmp(&b.name.to_lowercase())
+        });
+
+        Ok(applications)
     })
-    .join()
-    .map_err(|_| "UI Automation thread panicked".to_string())?
+    .await
+    .map_err(|error| error.to_string())?
 }
+#[tauri::command]
+fn launch_application(app_name: String) -> Result<(), String> {
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "Get-StartApps | ConvertTo-Json -Compress",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if !output.status.success() {
+        return Err("Could not retrieve Windows app list".to_string());
+    }
+
+    let apps: serde_json::Value =
+        serde_json::from_slice(&output.stdout)
+            .map_err(|error| error.to_string())?;
+
+    let apps = match apps {
+        serde_json::Value::Array(apps) => apps,
+        serde_json::Value::Object(_) => vec![apps],
+        _ => return Err("Unexpected Windows app list".to_string()),
+    };
+
+    let app_id = apps
+        .iter()
+        .find(|app| {
+            app.get("Name")
+                .and_then(|name| name.as_str())
+                .map(|name| name.eq_ignore_ascii_case(&app_name))
+                .unwrap_or(false)
+        })
+        .and_then(|app| app.get("AppID"))
+        .and_then(|id| id.as_str())
+        .ok_or_else(|| format!("Could not find Windows App ID for {app_name}"))?;
+
+    Command::new("explorer.exe")
+        .arg(format!("shell:AppsFolder\\{app_id}"))
+        .spawn()
+        .map_err(|error| error.to_string())?;
+
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![
             greet,
@@ -320,7 +392,7 @@ pub fn run() {
             get_active_application,
             get_running_applications,
             select_active_application,
-            get_selected_app
+            launch_application
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
