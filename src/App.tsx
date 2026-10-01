@@ -21,6 +21,8 @@ function App() {
 const [minutes, setMinutes] = useState(0);
 const [seconds, setSeconds] = useState(5);
 const [sessionSeconds, setSessionSeconds] = useState(0);
+const [focusedSeconds, setFocusedSeconds] = useState(0);
+const [pausedSeconds, setPausedSeconds] = useState(0);
 const [applications, setApplications] = useState<string[]>([]);
 const [isFocusPaused, setIsFocusPaused] = useState(false);
 const [availableApplications, setAvailableApplications] =
@@ -183,10 +185,29 @@ useEffect(() => {
     setSessionSeconds((current) =>
       current > 0 ? current - 1 : 0
     );
+    setFocusedSeconds((current) => current + 1);
+    
   }, 1000);
 
   return () => {
     window.clearInterval(countdownInterval);
+  };
+}, [screen, sessionSeconds > 0, isFocusPaused]);
+useEffect(() => {
+  if (
+    screen !== "session" ||
+    sessionSeconds <= 0 ||
+    !isFocusPaused
+  ) {
+    return;
+  }
+
+  const pausedInterval = window.setInterval(() => {
+    setPausedSeconds((current) => current + 1);
+  }, 1000);
+
+  return () => {
+    window.clearInterval(pausedInterval);
   };
 }, [screen, sessionSeconds > 0, isFocusPaused]);
 const changeHours = (amount: number) => {
@@ -414,16 +435,27 @@ if (screen === "applications") {
         <p className="description">
           Choose the applications you want to work
         </p>
-{applications.length > 0 && (
-  <section className="selected-apps-section">
-    <div className="selected-apps-heading">
-      <div>
-        <h2>Selected applications</h2>
-        <p>
-          {applications.length}{" "}
-          {applications.length === 1 ? "app" : "apps"} ready for your session
-        </p>
-      </div>
+
+<div
+  className={`application-picker ${
+    applications.length > 0 ? "has-selected-apps" : ""
+  }`}
+>
+  <div className="duration-strip">
+    <span>Duration:</span>{" "}
+    <strong>
+      {String(hours).padStart(2, "0")}:
+      {String(minutes).padStart(2, "0")}:
+      {String(seconds).padStart(2, "0")}
+    </strong>
+  </div>
+  {applications.length > 0 && (
+  <div className="selected-apps-inside">
+    <div className="selected-apps-inside-header">
+      <span>
+        {applications.length}{" "}
+        {applications.length === 1 ? "app selected" : "apps"}
+      </span>
 
       <button
         className="clear-apps-button"
@@ -433,32 +465,30 @@ if (screen === "applications") {
       </button>
     </div>
 
-    <div className="selected-apps-grid">
-      {applications.map((application) => {
-        const appName = application
-          .split("\\")
-          .pop()
-          ?.replace(/\.exe$/i, "")
-          .replace(/\.Root$/i, "") || application;
+    <div className="selected-apps-inside-list">
+      {applications.map((application, index) => {
+        const appName =
+          application
+            .split("\\")
+            .pop()
+            ?.replace(/\.exe$/i, "")
+            .replace(/\.Root$/i, "") || application;
 
         return (
           <div
-            className="selected-app-card"
+            className="selected-app-inside-row"
             key={application}
           >
-            <div className="selected-app-icon">
-              {appName.charAt(0).toUpperCase()}
-            </div>
+            <span className="selected-app-number">
+              {index + 1}
+            </span>
 
-            <div className="selected-app-info">
-              <span className="selected-app-name">
-                {appName}
-              </span>
-              
-            </div>
+            <span className="selected-app-inside-name">
+              {appName}
+            </span>
 
             <button
-              className="remove-app-button"
+              className="selected-app-remove"
               aria-label={`Remove ${appName}`}
               title={`Remove ${appName}`}
               onClick={() => {
@@ -475,9 +505,8 @@ if (screen === "applications") {
         );
       })}
     </div>
-  </section>
+  </div>
 )}
-<div className="application-picker">
   <button
     className="add-application"
     onClick={async () => {
@@ -590,9 +619,9 @@ setShowApplicationPicker(true);
     </div>
   </div>
 )}
-
+</div>
 <button
-  className="start-work-button"
+  className="applications-start-button"
   onClick={async () => {
     const totalSeconds =
       hours * 3600 +
@@ -611,6 +640,8 @@ setShowApplicationPicker(true);
       }
 
       setSessionSeconds(totalSeconds);
+      setFocusedSeconds(0);
+      setPausedSeconds(0);
       setScreen("session");
     } catch (error) {
       console.error("Failed to launch selected application:", error);
@@ -626,7 +657,7 @@ setShowApplicationPicker(true);
 
         
       </div>
-      </div>
+      
     </main>
   );
 }
