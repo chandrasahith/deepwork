@@ -8,22 +8,63 @@ import {
 } from "@tauri-apps/plugin-notification";
 import "./App.css";
 
-type Screen = "welcome" | "home" | "work" | "tasks" | "timer" | "applications" | "session";
+type Screen = "welcome" | "home" | "work" | "tasks" | "history" | "timer" | "applications" | "session";
 type Application = {
   name: string;
   path: string;
+};
+type SessionHistory = {
+  sessionDate: string;
+  startedTime: string;
+  duration: string;
+  focusTime: string;
+  selectedApps: string[];
 };
 function App() {
     
     const warningSentRef = useRef(false);
   const [screen, setScreen] = useState<Screen>("welcome");
+  const [isNavigating, setIsNavigating] = useState(false);
+  
   const [hours, setHours] = useState(0);
 const [minutes, setMinutes] = useState(0);
 const [seconds, setSeconds] = useState(5);
 const [sessionSeconds, setSessionSeconds] = useState(0);
 const [focusedSeconds, setFocusedSeconds] = useState(0);
 const [pausedSeconds, setPausedSeconds] = useState(0);
+const [plannedSessionSeconds, setPlannedSessionSeconds] = useState(0);
 const [applications, setApplications] = useState<string[]>([]);
+const [reworkSession, setReworkSession] =useState<SessionHistory | null>(null);
+useEffect(() => {
+  const loadHistory = async () => {
+    try {
+      const savedHistory = await invoke<{
+  session_date: string;
+  started_time: string;
+  duration: string;
+  focus_time: string;
+  selected_apps: string[];
+}[]>("load_history");
+
+      setSessionHistory(
+  savedHistory.map((session) => ({
+    sessionDate: session.session_date,
+    startedTime: session.started_time,
+    duration: session.duration,
+    focusTime: session.focus_time,
+    selectedApps: session.selected_apps,
+  }))
+);
+    } catch (error) {
+      console.error("Failed to load history:", error);
+    }
+  };
+
+  loadHistory();
+}, []);
+const [sessionHistory, setSessionHistory] = useState<SessionHistory[]>([]);
+const [historyPage, setHistoryPage] = useState(1);
+const [sessionStartedAt, setSessionStartedAt] = useState<Date | null>(null);
 const [isFocusPaused, setIsFocusPaused] = useState(false);
 const [availableApplications, setAvailableApplications] =
   useState<Application[]>([]);
@@ -253,8 +294,20 @@ const handleWheelChange = (
 const [history, setHistory] = useState<Screen[]>([]);
 
 const navigateTo = (nextScreen: Screen) => {
-  setHistory((current) => [...current, screen]);
-  setScreen(nextScreen);
+  const changeScreen = () => {
+    setHistory((current) => [...current, screen]);
+    setScreen(nextScreen);
+  };
+
+  if ("startViewTransition" in document) {
+    (
+      document as Document & {
+        startViewTransition?: (callback: () => void) => unknown;
+      }
+    ).startViewTransition?.(changeScreen);
+  } else {
+    changeScreen();
+  }
 };
 
 const goBack = () => {
@@ -265,7 +318,19 @@ const goBack = () => {
 
     const previousScreen = current[current.length - 1];
 
-    setScreen(previousScreen);
+    const changeScreen = () => {
+      setScreen(previousScreen);
+    };
+
+    if ("startViewTransition" in document) {
+      (
+        document as Document & {
+          startViewTransition?: (callback: () => void) => unknown;
+        }
+      ).startViewTransition?.(changeScreen);
+    } else {
+      changeScreen();
+    }
 
     return current.slice(0, -1);
   });
@@ -286,10 +351,14 @@ const goBack = () => {
   };
 if (screen === "timer") {
   return (
-    <main className="timer-screen">
+    <main
+  className={`timer-screen screen-transition ${
+    isNavigating ? "navigating" : ""
+  }`}
+>
       <button
         className="back-button"
-        onClick={() => setScreen("home")}
+        onClick={goBack}
       >
         ← Back
       </button>
@@ -297,7 +366,7 @@ if (screen === "timer") {
       <div className="timer-picker">
         <button
         className="timer-continue"
-        onClick={() => setScreen("applications")}
+        onClick={() => navigateTo("applications")}
       >
         Continue
       </button>
@@ -418,11 +487,46 @@ if (screen === "timer") {
   );
 }
 if (screen === "applications") {
+  if (reworkSession) {
+    setApplications(reworkSession.selectedApps);
+
+    const duration = reworkSession.duration;
+
+let reworkHours = 0;
+let reworkMinutes = 0;
+let reworkSeconds = 0;
+
+if (duration.includes(":")) {
+  const parts = duration.split(":").map(Number);
+
+  if (parts.length === 3) {
+    [reworkHours, reworkMinutes, reworkSeconds] = parts;
+  }
+} else {
+  const hourMatch = duration.match(/(\d+)\s*h/i);
+  const minuteMatch = duration.match(/(\d+)\s*m/i);
+  const secondMatch = duration.match(/(\d+)\s*s/i);
+
+  reworkHours = hourMatch ? Number(hourMatch[1]) : 0;
+  reworkMinutes = minuteMatch ? Number(minuteMatch[1]) : 0;
+  reworkSeconds = secondMatch ? Number(secondMatch[1]) : 0;
+}
+
+setHours(reworkHours);
+setMinutes(reworkMinutes);
+setSeconds(reworkSeconds);
+
+    setReworkSession(null);
+  }
   return (
-    <main className="applications-screen">
+    <main
+  className={`applications-screen screen-transition ${
+    isNavigating ? "navigating" : ""
+  }`}
+>
       <button
         className="back-button"
-        onClick={() => setScreen("timer")}
+        onClick= {goBack}
       >
         ← Back
       </button>
@@ -640,9 +744,11 @@ setShowApplicationPicker(true);
       }
 
       setSessionSeconds(totalSeconds);
+      setPlannedSessionSeconds(totalSeconds);
       setFocusedSeconds(0);
       setPausedSeconds(0);
-      setScreen("session");
+      setSessionStartedAt(new Date());
+      navigateTo("session");
     } catch (error) {
       console.error("Failed to launch selected application:", error);
 
@@ -667,7 +773,11 @@ if (screen === "session") {
   const sessionRemainingSeconds = sessionSeconds % 60;
 
   return (
-    <main className="session-screen">
+    <main
+  className={`session-screen screen-transition ${
+    isNavigating ? "navigating" : ""
+  }`}
+>
       <div className="session-content">
         <p className="session-label">Deepwork</p>
 
@@ -711,11 +821,96 @@ if (screen === "session") {
     <button
   className="end-session-button"
   onClick={() => {
+  if (sessionStartedAt) {
+    const startedAt = sessionStartedAt;
+
+    const sessionDate = startedAt.toLocaleDateString(
+      undefined,
+      {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      }
+    );
+
+    const startedTime = startedAt.toLocaleTimeString(
+      undefined,
+      {
+        hour: "2-digit",
+        minute: "2-digit",
+      }
+    );
+
+    const totalSessionSeconds = plannedSessionSeconds;
+    const totalFocusSeconds = focusedSeconds;
+
+    const durationHours = Math.floor(
+      totalSessionSeconds / 3600
+    );
+
+    const durationMinutes = Math.floor(
+      (totalSessionSeconds % 3600) / 60
+    );
+
+    const durationSeconds =
+      totalSessionSeconds % 60;
+
+    const focusHours = Math.floor(totalFocusSeconds / 3600);
+
+    const focusMinutes = Math.floor(
+      (totalFocusSeconds % 3600) / 60
+    );
+
+    const focusSecondsRemaining =
+      totalFocusSeconds % 60;
+    const duration =
+  durationHours > 0
+    ? `${durationHours}h ${durationMinutes}m`
+    : durationMinutes > 0
+      ? `${durationMinutes}m ${durationSeconds}s`
+      : `${durationSeconds}s`;
+      const focusTime =
+  focusHours > 0
+    ? `${focusHours}h ${focusMinutes}m`
+    : focusMinutes > 0
+      ? `${focusMinutes}m ${focusSecondsRemaining}s`
+      : `${focusSecondsRemaining}s`;
+
+const newSession: SessionHistory = {
+  sessionDate,
+  startedTime,
+  duration,
+  focusTime,
+  selectedApps: [...applications],
+};
+
+
+setSessionHistory((current) => {
+  const updatedHistory = [newSession, ...current];
+
+  invoke("save_history", {
+    history: updatedHistory.map((session) => ({
+  session_date: session.sessionDate,
+  started_time: session.startedTime,
+  duration: session.duration,
+  focus_time: session.focusTime,
+  selected_apps: session.selectedApps,
+})),
+  }).catch((error) => {
+    console.error("Failed to save history:", error);
+  });
+
+  return updatedHistory;
+});
   setSessionSeconds(0);
+  setFocusedSeconds(0);
+  setPausedSeconds(0);
+  setSessionStartedAt(null);
   setIsFocusPaused(false);
   setApplications([]);
   setScreen("home");
 }}
+  }
 >
   End session
 </button>
@@ -729,7 +924,77 @@ if (screen === "session") {
     <button
   className="end-session-button"
   onClick={() => {
+  if (sessionStartedAt) {
+    const startedAt = sessionStartedAt;
+
+    const sessionDate = startedAt.toLocaleDateString(
+      undefined,
+      {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      }
+    );
+
+    const startedTime = startedAt.toLocaleTimeString(
+      undefined,
+      {
+        hour: "2-digit",
+        minute: "2-digit",
+      }
+    );
+
+    const totalSessionSeconds = plannedSessionSeconds;
+
+    const durationHours = Math.floor(
+      totalSessionSeconds / 3600
+    );
+
+    const durationMinutes = Math.floor(
+      (totalSessionSeconds % 3600) / 60
+    );
+
+    const durationSeconds =
+      totalSessionSeconds % 60;
+
+    const duration =
+      durationHours > 0
+        ? `${durationHours}h ${durationMinutes}m`
+        : durationMinutes > 0
+          ? `${durationMinutes}m ${durationSeconds}s`
+          : `${durationSeconds}s`;
+
+    const newSession: SessionHistory = {
+  sessionDate,
+  startedTime,
+  duration,
+  focusTime: duration,
+  selectedApps: [...applications],
+};
+
+setSessionHistory((current) => {
+  const updatedHistory = [newSession, ...current];
+
+  invoke("save_history", {
+    history: updatedHistory.map((session) => ({
+  session_date: session.sessionDate,
+  started_time: session.startedTime,
+  duration: session.duration,
+  focus_time: session.focusTime,
+  selected_apps: session.selectedApps,
+})),
+  }).catch((error) => {
+    console.error("Failed to save history:", error);
+  });
+
+  return updatedHistory;
+});
+  }
+
   setSessionSeconds(0);
+  setFocusedSeconds(0);
+  setPausedSeconds(0);
+  setSessionStartedAt(null);
   setIsFocusPaused(false);
   setApplications([]);
   setScreen("home");
@@ -746,7 +1011,11 @@ if (screen === "session") {
 }
   if (screen === "home") {
   return (
-  <main className="home-screen">
+  <main
+  className={`home-screen screen-transition ${
+    isNavigating ? "navigating" : ""
+  }`}
+>
     <button
       className="back-button"
       onClick={() => setScreen("welcome")}
@@ -755,8 +1024,23 @@ if (screen === "session") {
     </button>
 
     <div className="home">
-      <button onClick={() => setScreen("timer")}>Work</button>
-      <button onClick={() => setScreen("tasks")}>Tasks</button>
+      <button onClick={() => navigateTo("timer")}>Work</button>
+      <button onClick={() => navigateTo("tasks")}>Tasks</button>
+      <button
+  className="history-home-button"
+  onClick={() => {
+    setHistoryPage(1);
+    navigateTo("history");
+  }}
+>
+  <span className="history-home-label">History</span>
+  <span className="history-home-line"></span>
+
+  <span className="history-home-chevron-wrap">
+    <span className="history-home-chevron"></span>
+    <span className="history-home-chevron second"></span>
+  </span>
+</button>
     </div>
   </main>
 );
@@ -764,10 +1048,14 @@ if (screen === "session") {
 
 if (screen === "work") {
   return (
-    <main className="work-screen">
+    <main
+  className={`work-screen screen-transition ${
+    isNavigating ? "navigating" : ""
+  }`}
+>
       <button
         className="back-button"
-        onClick={() => setScreen("home")}
+        onClick={goBack}
       >
         ← Back
       </button>
@@ -795,10 +1083,14 @@ if (screen === "work") {
 
   if (screen === "tasks") {
   return (
-    <main className="page">
+    <main
+  className={`page screen-transition ${
+    isNavigating ? "navigating" : ""
+  }`}
+>
       <button
         className="back-button"
-        onClick={() => setScreen("home")}
+        onClick={goBack}
       >
         ← Back
       </button>
@@ -813,12 +1105,143 @@ if (screen === "work") {
       </main>
     );
   }
+  if (screen === "history") {
+  return (
+    <main
+  
+  className={`history-screen screen-transition ${
+    isNavigating ? "navigating" : ""
+  }`}
+>
+      <button
+        className="back-button"
+        onClick={goBack}
+      >
+        ← Back
+      </button>
 
+      <div className="history-content">
+        <h1>History</h1>
+
+        <div className="history-table">
+          <div className="history-header">
+            <span>Session Date</span>
+            <span>Started Time</span>
+            <span>Duration</span>
+            <span>Focus Time</span>
+            <span>Selected Apps</span>
+            <span>Rework</span>
+          </div>
+
+          {sessionHistory.length === 0 ? (
+  <div className="history-empty">
+    No sessions yet.
+  </div>
+) : (
+  <div className="history-rows">
+    {sessionHistory
+  .slice((historyPage - 1) * 20, historyPage * 20)
+  .map((session, index) => (
+      <div className="history-row" key={index}>
+        <span>{session.sessionDate}</span>
+
+<span>{session.startedTime}</span>
+
+<span>{session.duration}</span>
+
+<span>{session.focusTime}</span>
+
+<span>
+  {session.selectedApps.length > 0
+    ? session.selectedApps
+        .map(
+          (app) =>
+            app
+              .split("\\")
+              .pop()
+              ?.replace(/\.exe$/i, "")
+              .replace(/\.root$/i, "") || app
+        )
+        .join(", ")
+    : "—"}
+</span>
+
+<span>
+  <button
+    className="history-rework-button"
+    onClick={() => {
+      setReworkSession(session);
+      setScreen("applications");
+    }}
+  >
+    Rework
+  </button>
+</span>
+      </div>
+    ))}
+  </div>
+)}
+        </div>
+
+        <div className="history-pagination">
+          <button
+  onClick={() => {
+    setHistoryPage(1);
+  }}
+>
+  |&lt;
+</button>
+          <button
+  onClick={() => {
+    if (historyPage > 1) {
+      setHistoryPage((page) => page - 1);
+    }
+  }}
+>
+  &lt;
+</button>
+          <span>
+  {sessionHistory.length === 0
+  ? "0–0 of 0"
+  : `${(historyPage - 1) * 20 + 1}–${Math.min(
+      historyPage * 20,
+      sessionHistory.length
+    )} of ${sessionHistory.length}`}
+</span>
+          <button
+  onClick={() => {
+    const totalPages = Math.ceil(sessionHistory.length / 20);
+
+    if (historyPage < totalPages) {
+      setHistoryPage((page) => page + 1);
+    }
+  }}
+>
+  &gt;
+</button>
+          <button
+  onClick={() => {
+    const totalPages = Math.ceil(sessionHistory.length / 20);
+
+    if (totalPages > 0) {
+      setHistoryPage(totalPages);
+    }
+  }}
+>
+  &gt;|
+</button>
+        </div>
+      </div>
+    </main>
+  );
+}
 
 
 return (
   <main
-    className="welcome"
+    className={`welcome screen-transition ${
+    isNavigating ? "navigating" : ""
+  }`}
     onMouseMove={handleMouseMove}
     onClick={() => navigateTo("home")}
     style={{

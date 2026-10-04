@@ -1,5 +1,6 @@
 use std::process::Command;
 use serde::Serialize;
+use tauri::Manager;
 use std::fs;
 use std::path::PathBuf;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -230,10 +231,65 @@ fn get_running_applications() -> Result<Vec<RunningApplication>, String> {
 fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
 }
+#[tauri::command]
+fn save_history(
+    app: tauri::AppHandle,
+    history: Vec<SessionHistory>,
+) -> Result<(), String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+
+    fs::create_dir_all(&app_data_dir)
+        .map_err(|error| error.to_string())?;
+
+    let history_path = app_data_dir.join("history.json");
+
+    let json = serde_json::to_string_pretty(&history)
+        .map_err(|error| error.to_string())?;
+
+    fs::write(history_path, json)
+        .map_err(|error| error.to_string())?;
+
+    Ok(())
+}
+#[tauri::command]
+fn load_history(
+    app: tauri::AppHandle,
+) -> Result<Vec<SessionHistory>, String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+
+    let history_path = app_data_dir.join("history.json");
+
+    if !history_path.exists() {
+        return Ok(Vec::new());
+    }
+
+    let json = fs::read_to_string(history_path)
+        .map_err(|error| error.to_string())?;
+
+    let history: Vec<SessionHistory> =
+        serde_json::from_str(&json)
+            .map_err(|error| error.to_string())?;
+
+    Ok(history)
+}
 #[derive(Serialize)]
 struct Application {
     name: String,
     path: String,
+}
+#[derive(Serialize, serde::Deserialize)]
+struct SessionHistory {
+    session_date: String,
+    started_time: String,
+    duration: String,
+    focus_time: String,
+    selected_apps: Vec<String>,
 }
 #[derive(Serialize)]
 struct RunningApplication {
@@ -392,7 +448,10 @@ pub fn run() {
             get_active_application,
             get_running_applications,
             select_active_application,
-            launch_application
+            launch_application,
+            save_history,
+            load_history
+
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
