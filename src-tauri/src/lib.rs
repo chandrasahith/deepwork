@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow,
     GetWindowTextW,
-    GetWindowThreadProcessId,
+    GetWindowThreadProcessId
 };
 
 use windows::Win32::System::Threading::{
@@ -232,6 +232,617 @@ fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
 }
 #[tauri::command]
+fn check_focus_lock_support() -> Result<String, String> {
+    let admin_check = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    let is_admin = String::from_utf8_lossy(&admin_check.stdout)
+        .trim()
+        .eq_ignore_ascii_case("true");
+
+    let service_check = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "(Get-Service -Name AppIDSvc -ErrorAction SilentlyContinue).Status",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if !service_check.status.success() {
+        return Ok(format!(
+            "admin={};app_identity=unavailable",
+            is_admin
+        ));
+    }
+
+    let service_status = String::from_utf8_lossy(&service_check.stdout)
+        .trim()
+        .to_string();
+
+    Ok(format!(
+        "admin={};app_identity={}",
+        is_admin,
+        if service_status.is_empty() {
+            "unknown"
+        } else {
+            &service_status
+        }
+    ))
+}
+#[tauri::command]
+fn request_focus_lock_admin() -> Result<bool, String> {
+    let status = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "$p = Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoProfile','-Command','if ((Get-Service -Name AppIDSvc).Status -ne ''Running'') { Start-Service -Name AppIDSvc }; if ((Get-Service -Name AppIDSvc).Status -eq ''Running'') { exit 0 } else { exit 1 }' -Wait -PassThru; exit $p.ExitCode",
+        ])
+        .status()
+        .map_err(|error| error.to_string())?;
+
+    if status.success() {
+        println!("Application Identity service is ready.");
+        Ok(true)
+    } else {
+        println!("Could not prepare Application Identity service.");
+        Ok(false)
+    }
+}
+#[tauri::command]
+fn prepare_focus_lock() -> Result<String, String> {
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "Start-Service -Name AppIDSvc -ErrorAction Stop; (Get-Service -Name AppIDSvc).Status",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .to_string();
+
+        return Err(if error.is_empty() {
+            "Could not start Application Identity service.".to_string()
+        } else {
+            error
+        });
+    }
+
+    let status = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .to_string();
+
+    Ok(status)
+}
+#[tauri::command]
+fn get_focus_lock_state() -> Result<String, String> {
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "$service = Get-Service -Name AppIDSvc -ErrorAction SilentlyContinue; if ($null -eq $service) { 'unavailable' } else { $service.Status.ToString() }",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if !output.status.success() {
+        return Err(
+            String::from_utf8_lossy(&output.stderr)
+                .trim()
+                .to_string(),
+        );
+    }
+
+    Ok(
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .to_string()
+    )
+}
+#[tauri::command]
+fn backup_applocker_policy(
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "$policy = Get-AppLockerPolicy -Local -Xml; if ([string]::IsNullOrWhiteSpace($policy)) { '<AppLockerPolicy Version=\"1\" />' } else { $policy }",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if !output.status.success() {
+        return Err(
+            String::from_utf8_lossy(&output.stderr)
+                .trim()
+                .to_string(),
+        );
+    }
+
+    let policy = String::from_utf8_lossy(&output.stdout).to_string();
+
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+
+    fs::create_dir_all(&app_data_dir)
+        .map_err(|error| error.to_string())?;
+
+    let backup_path = app_data_dir.join("applocker_backup.xml");
+
+    fs::write(&backup_path, &policy)
+        .map_err(|error| error.to_string())?;
+
+    Ok(backup_path.to_string_lossy().to_string())
+}
+#[tauri::command]
+fn create_focus_lock_preview(
+    applications: Vec<String>,
+) -> Result<String, String> {
+    if applications.is_empty() {
+        return Err("No applications were selected.".to_string());
+    }
+
+    let app_names = applications
+        .iter()
+        .map(|app| app.replace("'", "''"))
+        .collect::<Vec<_>>();
+
+    let app_filter = app_names
+        .iter()
+        .map(|name| {
+            format!(
+                "$_.Name -like '*{}*' -or $_.PackageFamilyName -like '*{}*'",
+                name, name
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" -or ");
+
+    let start_app_filter = app_names
+        .iter()
+        .map(|name| {
+            format!(
+                "$_.Name -like '*{}*' -or $_.AppID -like '*{}*'",
+                name, name
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" -or ");
+
+    let command = format!(
+        r#"
+$foundSomething = $false
+
+# --------------------------------------------------
+# 1. Check Windows packaged applications
+# --------------------------------------------------
+
+$packages = @(Get-AppxPackage | Where-Object {{ {app_filter} }})
+
+foreach ($package in $packages) {{
+    Write-Output "TYPE=PACKAGED"
+    Write-Output "PACKAGE=$($package.Name)"
+    Write-Output "FAMILY=$($package.PackageFamilyName)"
+    $foundSomething = $true
+}}
+
+# --------------------------------------------------
+# 2. Check normal desktop applications registered
+#    in the Windows Start Menu
+# --------------------------------------------------
+
+$startApps = @(Get-StartApps | Where-Object {{ {start_app_filter} }})
+
+foreach ($startApp in $startApps) {{
+    Write-Output "TYPE=DESKTOP"
+    Write-Output "START_APP=$($startApp.Name)"
+    Write-Output "APP_ID=$($startApp.AppID)"
+    $foundSomething = $true
+}}
+
+# --------------------------------------------------
+# 3. Preview result only
+# --------------------------------------------------
+
+if (-not $foundSomething) {{
+    Write-Error "None of the selected applications were found."
+    exit 1
+}}
+
+Write-Output "PREVIEW_ONLY=true"
+Write-Output "NO_POLICY_APPLIED=true"
+"#,
+        app_filter = app_filter,
+        start_app_filter = start_app_filter
+    );
+
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &command,
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .to_string();
+
+        return Err(if error.is_empty() {
+            "Could not create Focus Lock preview.".to_string()
+        } else {
+            error
+        });
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+#[tauri::command]
+fn create_focus_lock_rule_preview(
+    applications: Vec<String>,
+) -> Result<String, String> {
+    if applications.is_empty() {
+        return Err("No applications were selected.".to_string());
+    }
+
+    let app_names = applications
+        .iter()
+        .map(|app| app.replace("'", "''"))
+        .collect::<Vec<_>>();
+
+    let app_filter = app_names
+        .iter()
+        .map(|name| {
+            format!(
+                "$_.Name -like '*{}*' -or $_.PackageFamilyName -like '*{}*'",
+                name, name
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" -or ");
+
+    let start_app_filter = app_names
+        .iter()
+        .map(|name| {
+            format!(
+                "$_.Name -like '*{}*' -or $_.AppID -like '*{}*'",
+                name, name
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" -or ");
+
+    let command = format!(
+        r#"
+Write-Output "RULE_PREVIEW_START"
+
+# --------------------------------------------------
+# Packaged applications
+# --------------------------------------------------
+
+$packages = @(Get-AppxPackage | Where-Object {{ {app_filter} }})
+
+foreach ($package in $packages) {{
+    Write-Output "RULE_TYPE=PACKAGED"
+    Write-Output "PACKAGE_NAME=$($package.Name)"
+    Write-Output "PACKAGE_FAMILY=$($package.PackageFamilyName)"
+}}
+
+# --------------------------------------------------
+# Desktop applications
+# --------------------------------------------------
+
+$startApps = @(Get-StartApps | Where-Object {{ {start_app_filter} }})
+
+foreach ($startApp in $startApps) {{
+    Write-Output "RULE_TYPE=DESKTOP"
+    Write-Output "START_APP=$($startApp.Name)"
+    Write-Output "APP_ID=$($startApp.AppID)"
+}}
+
+if (
+    ($packages.Count -eq 0) -and
+    ($startApps.Count -eq 0)
+) {{
+    Write-Error "No supported application targets were found."
+    exit 1
+}}
+
+Write-Output "PREVIEW_ONLY=true"
+Write-Output "NO_POLICY_APPLIED=true"
+Write-Output "RULE_PREVIEW_END"
+"#,
+        app_filter = app_filter,
+        start_app_filter = start_app_filter
+    );
+
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &command,
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .to_string();
+
+        return Err(if error.is_empty() {
+            "Could not create Focus Lock rule preview.".to_string()
+        } else {
+            error
+        });
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+#[tauri::command]
+fn resolve_focus_lock_targets(
+    applications: Vec<String>,
+) -> Result<String, String> {
+    if applications.is_empty() {
+        return Err("No applications were selected.".to_string());
+    }
+
+    let app_names = applications
+        .iter()
+        .map(|app| app.replace("'", "''"))
+        .collect::<Vec<_>>();
+
+    let app_filter = app_names
+        .iter()
+        .map(|name| {
+            format!(
+                "$_.BaseName -like '*{}*' -or $_.Name -like '*{}*'",
+                name, name
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" -or ");
+
+    let command = format!(
+        r#"
+$paths = @(
+    "$env:APPDATA\Microsoft\Windows\Start Menu\Programs",
+    "$env:ProgramData\Microsoft\Windows\Start Menu\Programs"
+)
+
+$shortcuts = @()
+
+foreach ($path in $paths) {{
+    if (Test-Path $path) {{
+        $shortcuts += Get-ChildItem -Path $path -Filter *.lnk -Recurse -ErrorAction SilentlyContinue
+    }}
+}}
+
+$matched = @(
+    $shortcuts | Where-Object {{ {app_filter} }}
+)
+
+if ($matched.Count -eq 0) {{
+    Write-Error "No matching Start Menu shortcuts were found."
+    exit 1
+}}
+
+$wsh = New-Object -ComObject WScript.Shell
+
+foreach ($shortcut in $matched) {{
+    $link = $wsh.CreateShortcut($shortcut.FullName)
+
+    Write-Output "TARGET_PREVIEW_START"
+    Write-Output "SHORTCUT=$($shortcut.FullName)"
+    Write-Output "TARGET=$($link.TargetPath)"
+    Write-Output "ARGUMENTS=$($link.Arguments)"
+    Write-Output "WORKING_DIRECTORY=$($link.WorkingDirectory)"
+    Write-Output "TARGET_PREVIEW_END"
+}}
+
+Write-Output "PREVIEW_ONLY=true"
+Write-Output "NO_POLICY_APPLIED=true"
+"#,
+        app_filter = app_filter
+    );
+
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &command,
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .to_string();
+
+        return Err(if error.is_empty() {
+            "Could not resolve application targets.".to_string()
+        } else {
+            error
+        });
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+#[tauri::command]
+fn inspect_focus_lock_executable(
+    executable_path: String,
+) -> Result<String, String> {
+    if executable_path.trim().is_empty() {
+        return Err("Executable path is empty.".to_string());
+    }
+
+    let escaped_path = executable_path.replace("'", "''");
+
+    let command = format!(
+        r#"
+$path = '{}'
+
+if (-not (Test-Path -LiteralPath $path)) {{
+    Write-Error "Executable was not found: $path"
+    exit 1
+}}
+
+$fileInfo = Get-AppLockerFileInformation -Path $path
+
+Write-Output "EXECUTABLE_INSPECTION_START"
+Write-Output "PATH=$path"
+
+Write-Output "FILE_INFO_TYPE=$($fileInfo.GetType().FullName)"
+
+Write-Output "FILE_INFO:"
+$fileInfo | Format-List * | Out-String | Write-Output
+
+Write-Output "FILE_INFO_XML:"
+$fileInfo | ConvertTo-Xml -As String -Depth 5 | Write-Output
+
+Write-Output "PREVIEW_ONLY=true"
+Write-Output "NO_POLICY_APPLIED=true"
+Write-Output "EXECUTABLE_INSPECTION_END"
+"#,
+        escaped_path
+    );
+
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &command,
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .to_string();
+
+        return Err(if error.is_empty() {
+            "Could not inspect executable.".to_string()
+        } else {
+            error
+        });
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+#[tauri::command]
+fn inspect_applocker_policy() -> Result<String, String> {
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "$policy = Get-AppLockerPolicy -Effective -Xml; if ([string]::IsNullOrWhiteSpace($policy)) { 'no_policy' } else { $policy }",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .to_string();
+
+        return Err(if error.is_empty() {
+            "Could not inspect AppLocker policy.".to_string()
+        } else {
+            error
+        });
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+#[tauri::command]
+fn preview_applocker_rule(app_name: String) -> Result<String, String> {
+    let safe_name = app_name.replace("'", "''");
+
+    let command = format!(
+        r#"
+        $package = Get-AppxPackage -AllUsers |
+            Where-Object {{ $_.Name -like '*{0}*' -or $_.PackageFamilyName -like '*{0}*' }} |
+            Select-Object -First 1
+
+        if ($null -eq $package) {{
+            Write-Error "Packaged application not found: {0}"
+            exit 1
+        }}
+
+        $fileInfo = $package | Get-AppLockerFileInformation
+
+        $policy = $fileInfo |
+            New-AppLockerPolicy `
+                -RuleType Publisher `
+                -User Everyone `
+                -RuleNamePrefix "Deepwork Preview" `
+                -Xml
+
+        $publisher = $fileInfo.Publisher
+        $packageName = $package.Name
+        $packageFullName = $package.PackageFullName
+
+        Write-Output "PACKAGE_NAME=$packageName"
+        Write-Output "PACKAGE_FULL_NAME=$packageFullName"
+        Write-Output "PUBLISHER=$publisher"
+        Write-Output "POLICY_XML_BEGIN"
+        Write-Output $policy
+        Write-Output "POLICY_XML_END"
+        "#,
+        safe_name
+    );
+
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &command,
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .to_string();
+
+        return Err(if error.is_empty() {
+            "Could not generate AppLocker preview.".to_string()
+        } else {
+            error
+        });
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+#[tauri::command]
 fn save_history(
     app: tauri::AppHandle,
     history: Vec<SessionHistory>,
@@ -388,6 +999,68 @@ async fn list_applications() -> Result<Vec<Application>, String> {
     .await
     .map_err(|error| error.to_string())?
 }
+
+#[tauri::command]
+fn focus_application(app_name: String) -> Result<(), String> {
+    let normalized_name = app_name
+        .trim()
+        .to_lowercase()
+        .replace(' ', "");
+
+    let process_name = match normalized_name.as_str() {
+        "googlechrome" | "chrome" => "chrome",
+        "microsoftedge" | "edge" | "msedge" => "msedge",
+        "visualstudiocode" | "vscode" => "Code",
+        "discord" => "Discord",
+        "calculator" | "calculatorapp" => "CalculatorApp",
+        _ => app_name
+            .trim()
+            .trim_end_matches(".exe"),
+    };
+
+    let script = format!(
+        r#"
+        $process = Get-Process -Name '{}' -ErrorAction SilentlyContinue |
+            Where-Object {{ $_.MainWindowHandle -ne 0 }} |
+            Select-Object -First 1
+
+        if ($null -eq $process) {{
+            exit 1
+        }}
+
+        $shell = New-Object -ComObject WScript.Shell
+
+        if ($shell.AppActivate($process.Id)) {{
+            exit 0
+        }}
+
+        exit 2
+        "#,
+        process_name
+    );
+
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &script,
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if output.status.success() {
+        Ok(())
+    } else {
+        let error = String::from_utf8_lossy(&output.stderr);
+
+        Err(format!(
+            "Could not focus {}. {}",
+            app_name,
+            error.trim()
+        ))
+    }
+}
 #[tauri::command]
 fn launch_application(app_name: String) -> Result<(), String> {
     let output = Command::new("powershell.exe")
@@ -442,6 +1115,18 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![
             greet,
+            check_focus_lock_support,
+            request_focus_lock_admin,
+            prepare_focus_lock,
+            get_focus_lock_state,
+            backup_applocker_policy,
+            create_focus_lock_preview,
+            create_focus_lock_rule_preview,
+            resolve_focus_lock_targets,
+            inspect_focus_lock_executable,
+            inspect_applocker_policy,
+            
+            preview_applocker_rule,
             open_apps_folder,
             list_applications,
             get_active_window,
@@ -449,6 +1134,7 @@ pub fn run() {
             get_running_applications,
             select_active_application,
             launch_application,
+            focus_application,
             save_history,
             load_history
 

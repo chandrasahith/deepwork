@@ -23,9 +23,10 @@ type SessionHistory = {
 function App() {
     
     const warningSentRef = useRef(false);
+    
   const [screen, setScreen] = useState<Screen>("welcome");
   const [isNavigating, setIsNavigating] = useState(false);
-  
+  const HISTORY_PAGE_SIZE = 10;
   const [hours, setHours] = useState(0);
 const [minutes, setMinutes] = useState(0);
 const [seconds, setSeconds] = useState(5);
@@ -66,6 +67,23 @@ const [sessionHistory, setSessionHistory] = useState<SessionHistory[]>([]);
 const [historyPage, setHistoryPage] = useState(1);
 const [sessionStartedAt, setSessionStartedAt] = useState<Date | null>(null);
 const [isFocusPaused, setIsFocusPaused] = useState(false);
+const [focusLockSupport, setFocusLockSupport] = useState<string | null>(null);
+useEffect(() => {
+  const checkFocusLockSupport = async () => {
+    try {
+      const result = await invoke<string>("check_focus_lock_support");
+
+      console.log("Focus Lock support:", result);
+      setFocusLockSupport(result);
+      
+    } catch (error) {
+      console.error("Focus Lock support check failed:", error);
+      setFocusLockSupport(`error=${error}`);
+    }
+  };
+
+  checkFocusLockSupport();
+}, []);
 const [availableApplications, setAvailableApplications] =
   useState<Application[]>([]);
   const [showApplicationPicker, setShowApplicationPicker] =
@@ -130,21 +148,44 @@ useEffect(() => {
       ].filter(Boolean);
 
       const isAllowed = applications.some((app) => {
-        const selectedName = normalizeAppName(app);
+  const selectedName = normalizeAppName(app);
 
-        return activeNames.some((activeName) =>
-          activeName === selectedName ||
-          activeName.includes(selectedName) ||
-          selectedName.includes(activeName)
-        );
+  return activeNames.some((activeName) => {
+    return (
+      activeName === selectedName ||
+      activeName.includes(selectedName) ||
+      selectedName.includes(activeName)
+    );
+  });
+});
+      if (isAllowed) {
+  setIsFocusPaused(false);
+} else {
+  setIsFocusPaused(true);
+
+  try {
+    const targetApplication = applications[0];
+
+    if (targetApplication) {
+      await invoke("focus_application", {
+        appName: targetApplication,
       });
 
-      setIsFocusPaused(!isAllowed);
+      // Selected application is back in focus.
+      setIsFocusPaused(false);
+    }
+  } catch (error) {
+    console.error(
+      "Failed to return to selected application:",
+      error
+    );
+  }
+}
 
-      console.log("Active window title:", activeTitle);
-      console.log("Active executable path:", activePath);
-      console.log("Selected applications:", applications);
-      console.log("Allowed app active:", isAllowed);
+console.log("Active window title:", activeTitle);
+console.log("Active executable path:", activePath);
+console.log("Selected applications:", applications);
+console.log("Allowed app active:", isAllowed);
     } catch (error) {
       console.error("Failed to check active application:", error);
     } finally {
@@ -214,26 +255,26 @@ useEffect(() => {
 }, [screen, sessionSeconds > 0, isFocusPaused]);
 
 useEffect(() => {
-  if (
-    screen !== "session" ||
-    sessionSeconds <= 0 ||
-    isFocusPaused
-  ) {
+  if (screen !== "session") {
     return;
   }
 
   const countdownInterval = window.setInterval(() => {
-    setSessionSeconds((current) =>
-      current > 0 ? current - 1 : 0
-    );
+    setSessionSeconds((current) => {
+      if (current <= 1) {
+        return 0;
+      }
+
+      return current - 1;
+    });
+
     setFocusedSeconds((current) => current + 1);
-    
   }, 1000);
 
   return () => {
     window.clearInterval(countdownInterval);
   };
-}, [screen, sessionSeconds > 0, isFocusPaused]);
+}, [screen, isFocusPaused]);
 useEffect(() => {
   if (
     screen !== "session" ||
@@ -727,36 +768,40 @@ setShowApplicationPicker(true);
 <button
   className="applications-start-button"
   onClick={async () => {
-    const totalSeconds =
-      hours * 3600 +
-      minutes * 60 +
-      seconds;
+  const totalSeconds =
+    hours * 3600 +
+    minutes * 60 +
+    seconds;
 
-    if (totalSeconds <= 0) {
-      return;
+  if (totalSeconds <= 0) {
+    return;
+  }
+
+  try {
+    // If applications were selected, open them as the
+    // user's intended workspace.
+    for (const application of applications) {
+      await invoke("launch_application", {
+        appName: application,
+      });
     }
 
-    try {
-      for (const application of applications) {
-        await invoke("launch_application", {
-          appName: application,
-        });
-      }
+    setSessionSeconds(totalSeconds);
+    setPlannedSessionSeconds(totalSeconds);
+    setFocusedSeconds(0);
+    setPausedSeconds(0);
+    setSessionStartedAt(new Date());
+    setIsFocusPaused(false);
 
-      setSessionSeconds(totalSeconds);
-      setPlannedSessionSeconds(totalSeconds);
-      setFocusedSeconds(0);
-      setPausedSeconds(0);
-      setSessionStartedAt(new Date());
-      navigateTo("session");
-    } catch (error) {
-      console.error("Failed to launch selected application:", error);
+    navigateTo("session");
+  } catch (error) {
+    console.error("Failed to start work session:", error);
 
-      window.alert(
-        `Could not launch a selected application: ${error}`
-      );
-    }
-  }}
+    window.alert(
+      `Could not start the work session: ${error}`
+    );
+  }
+}}
 >
   Start Work
 </button>
@@ -1140,7 +1185,10 @@ if (screen === "work") {
 ) : (
   <div className="history-rows">
     {sessionHistory
-  .slice((historyPage - 1) * 20, historyPage * 20)
+  .slice(
+  (historyPage - 1) * HISTORY_PAGE_SIZE,
+  historyPage * HISTORY_PAGE_SIZE
+)
   .map((session, index) => (
       <div className="history-row" key={index}>
         <span>{session.sessionDate}</span>
@@ -1203,14 +1251,16 @@ if (screen === "work") {
           <span>
   {sessionHistory.length === 0
   ? "0–0 of 0"
-  : `${(historyPage - 1) * 20 + 1}–${Math.min(
-      historyPage * 20,
-      sessionHistory.length
-    )} of ${sessionHistory.length}`}
+  : `${(historyPage - 1) * HISTORY_PAGE_SIZE + 1}–${Math.min(
+  historyPage * HISTORY_PAGE_SIZE,
+  sessionHistory.length
+)} of ${sessionHistory.length}`}
 </span>
           <button
   onClick={() => {
-    const totalPages = Math.ceil(sessionHistory.length / 20);
+    const totalPages = Math.ceil(
+  sessionHistory.length / HISTORY_PAGE_SIZE
+);
 
     if (historyPage < totalPages) {
       setHistoryPage((page) => page + 1);
@@ -1221,7 +1271,9 @@ if (screen === "work") {
 </button>
           <button
   onClick={() => {
-    const totalPages = Math.ceil(sessionHistory.length / 20);
+    const totalPages = Math.ceil(
+  sessionHistory.length / HISTORY_PAGE_SIZE
+);
 
     if (totalPages > 0) {
       setHistoryPage(totalPages);
