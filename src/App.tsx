@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { TouchEvent, WheelEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -24,6 +25,9 @@ function App() {
     
     const warningSentRef = useRef(false);
     
+    const disallowedChecksRef = useRef(0);
+    
+    const lastAllowedApplicationRef = useRef<string | null>(null);
   const [screen, setScreen] = useState<Screen>("welcome");
   const [isNavigating, setIsNavigating] = useState(false);
   const HISTORY_PAGE_SIZE = 10;
@@ -35,6 +39,66 @@ const [focusedSeconds, setFocusedSeconds] = useState(0);
 const [pausedSeconds, setPausedSeconds] = useState(0);
 const [plannedSessionSeconds, setPlannedSessionSeconds] = useState(0);
 const [applications, setApplications] = useState<string[]>([]);
+const [taskText, setTaskText] = useState("");
+const [taskDescription, setTaskDescription] = useState("");
+const MAX_DESCRIPTION_LENGTH = 250;
+const [showDescriptionInput, setShowDescriptionInput] = useState(false);
+
+const [editingTaskDescription, setEditingTaskDescription] = useState("");
+const [tasks, setTasks] = useState<
+  {
+    id: number;
+    text: string;
+    description: string;
+    date: Date | null;
+    completed: boolean;
+  }[]
+>([]);
+
+const [openTaskMenuId, setOpenTaskMenuId] = useState<number | null>(null);
+const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
+const [editingTaskText, setEditingTaskText] = useState("");
+const [nextTaskId, setNextTaskId] = useState(1);
+const [taskSort, setTaskSort] = useState("dueSoonest");
+const [showTaskDatePicker, setShowTaskDatePicker] = useState(false);
+const [activeTaskId, setActiveTaskId] = useState<number | null>(null);
+const [selectedTaskDate, setSelectedTaskDate] = useState(new Date());
+const [calendarMonth, setCalendarMonth] = useState(new Date().getMonth());
+const [calendarYear, setCalendarYear] = useState(new Date().getFullYear());
+const [showMonthYearWheels, setShowMonthYearWheels] = useState(false);
+const monthNames = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+const changeCalendarMonth = (direction: number) => {
+  setCalendarMonth((month) =>
+    Math.max(0, Math.min(11, month + direction))
+  );
+};
+
+const changeCalendarYear = (direction: number) => {
+  setCalendarYear((year) => year + direction);
+
+  setCalendarMonth(new Date().getMonth());
+};
+
+const selectCalendarMonthYear = () => {
+  setSelectedTaskDate(
+    new Date(calendarYear, calendarMonth, selectedTaskDate.getDate())
+  );
+  setShowMonthYearWheels(false);
+};
 const [reworkSession, setReworkSession] =useState<SessionHistory | null>(null);
 useEffect(() => {
   const loadHistory = async () => {
@@ -139,46 +203,106 @@ useEffect(() => {
       );
 
       // Rust returns: window title | executable path
-      const [activeTitle = "", activePath = ""] =
-        activeApplication.split("|");
+      
+const [activeTitle = "", activePath = ""] =
+  activeApplication.split("|");
 
-      const activeNames = [
-        normalizeAppName(activeTitle),
-        normalizeAppName(activePath),
-      ].filter(Boolean);
+// Identify the running app from its executable filename,
+// not from the window title or a partial path match.
+const normalizeAppName = (name: string) => {
+  const fileName = name.split(/[\\/]/).pop() ?? name;
 
-      const isAllowed = applications.some((app) => {
-  const selectedName = normalizeAppName(app);
+  const normalized = fileName
+    .replace(/\.exe$/i, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
 
-  return activeNames.some((activeName) => {
-    return (
-      activeName === selectedName ||
-      activeName.includes(selectedName) ||
-      selectedName.includes(activeName)
-    );
-  });
+  const aliases: Record<string, string> = {
+  calculator: "calculator",
+  calculatorapp: "calculator",
+  googlechrome: "chrome",
+  chrome: "chrome",
+  microsoftedge: "msedge",
+  msedge: "msedge",
+  asusmyasus: "myasus",
+  myasus: "myasus",
+};
+
+  return aliases[normalized] ?? normalized;
+};
+
+const activeKey = normalizeAppName(activePath);
+const activeTitleKey = normalizeAppName(activeTitle);
+
+const matchedApplication = applications.find((app) => {
+  const selectedKey = normalizeAppName(app);
+
+  return (
+    selectedKey === activeTitleKey ||
+    selectedKey === activeKey
+  );
 });
-      if (isAllowed) {
+
+const isAllowed = Boolean(matchedApplication);
+
+
+console.log("Selected app keys:", applications.map(normalizeAppName));
+console.log("Active app key:", activeKey);
+console.log("Allowed app active:", isAllowed);
+
+if (isAllowed) {
+  disallowedChecksRef.current = 0;
+  lastAllowedApplicationRef.current = matchedApplication!;
   setIsFocusPaused(false);
 } else {
+  disallowedChecksRef.current += 1;
   setIsFocusPaused(true);
 
-  try {
-    const targetApplication = applications[0];
+  // Ignore a single missed detection during a window switch.
+  if (disallowedChecksRef.current < 2) {
+    return;
+  }
 
-    if (targetApplication) {
-      await invoke("focus_application", {
-        appName: targetApplication,
-      });
+  // Check again before forcing another app to the front.
+  const latestActive = await invoke<string>(
+    "get_active_application"
+  );
 
-      // Selected application is back in focus.
-      setIsFocusPaused(false);
-    }
-  } catch (error) {
-    console.error(
-      "Failed to return to selected application:",
-      error
-    );
+const [latestTitle = "", latestPath = ""] =
+  latestActive.split("|");
+
+const latestTitleKey = normalizeAppName(latestTitle);
+const latestKey = normalizeAppName(latestPath);
+
+const latestMatchedApplication = applications.find((app) => {
+  const selectedKey = normalizeAppName(app);
+
+  return (
+    selectedKey === latestTitleKey ||
+    selectedKey === latestKey
+  );
+});
+
+const latestIsAllowed = Boolean(latestMatchedApplication);
+
+  if (latestIsAllowed) {
+    disallowedChecksRef.current = 0;
+    lastAllowedApplicationRef.current =
+  latestMatchedApplication ?? null;
+      applications.find(
+        (app) => normalizeAppName(app) === latestKey
+      ) ?? null;
+    setIsFocusPaused(false);
+    return;
+  }
+
+  const targetApplication =
+    lastAllowedApplicationRef.current ?? applications[0];
+
+  if (targetApplication) {
+    await invoke("focus_application", {
+      appName: targetApplication,
+    });
   }
 }
 
@@ -186,6 +310,7 @@ console.log("Active window title:", activeTitle);
 console.log("Active executable path:", activePath);
 console.log("Selected applications:", applications);
 console.log("Allowed app active:", isAllowed);
+
     } catch (error) {
       console.error("Failed to check active application:", error);
     } finally {
@@ -254,44 +379,51 @@ useEffect(() => {
   });
 }, [screen, sessionSeconds > 0, isFocusPaused]);
 
+
+const timerLastTickRef = useRef<number | null>(null);
+const timerPausedRef = useRef(isFocusPaused);
+
+useEffect(() => {
+  timerPausedRef.current = isFocusPaused;
+}, [isFocusPaused]);
+
 useEffect(() => {
   if (screen !== "session") {
+    timerLastTickRef.current = null;
     return;
   }
 
-  const countdownInterval = window.setInterval(() => {
-    setSessionSeconds((current) => {
-      if (current <= 1) {
-        return 0;
-      }
+  timerLastTickRef.current = performance.now();
 
-      return current - 1;
-    });
+  const timerInterval = window.setInterval(() => {
+    const now = performance.now();
+    const previous = timerLastTickRef.current;
 
-    setFocusedSeconds((current) => current + 1);
-  }, 1000);
+    timerLastTickRef.current = now;
 
-  return () => {
-    window.clearInterval(countdownInterval);
-  };
-}, [screen, isFocusPaused]);
-useEffect(() => {
-  if (
-    screen !== "session" ||
-    sessionSeconds <= 0 ||
-    !isFocusPaused
-  ) {
-    return;
-  }
+    if (previous === null) return;
 
-  const pausedInterval = window.setInterval(() => {
-    setPausedSeconds((current) => current + 1);
-  }, 1000);
+    const elapsedSeconds = (now - previous) / 1000;
+
+    if (timerPausedRef.current) {
+      setPausedSeconds((current) => current + elapsedSeconds);
+      return;
+    }
+
+    setFocusedSeconds((current) => current + elapsedSeconds);
+
+    setSessionSeconds((current) =>
+      Math.max(0, current - elapsedSeconds)
+    );
+  }, 100);
 
   return () => {
-    window.clearInterval(pausedInterval);
+    window.clearInterval(timerInterval);
+    timerLastTickRef.current = null;
   };
-}, [screen, sessionSeconds > 0, isFocusPaused]);
+}, [screen]);
+
+
 const changeHours = (amount: number) => {
   setHours((current) => {
     const next = current + amount;
@@ -815,7 +947,7 @@ setShowApplicationPicker(true);
 if (screen === "session") {
   const sessionHours = Math.floor(sessionSeconds / 3600);
   const sessionMinutes = Math.floor((sessionSeconds % 3600) / 60);
-  const sessionRemainingSeconds = sessionSeconds % 60;
+  const sessionRemainingSeconds = Math.floor(sessionSeconds % 60);
 
   return (
     <main
@@ -906,8 +1038,7 @@ if (screen === "session") {
       (totalFocusSeconds % 3600) / 60
     );
 
-    const focusSecondsRemaining =
-      totalFocusSeconds % 60;
+    const focusSecondsRemaining = Math.floor(totalFocusSeconds % 60);
     const duration =
   durationHours > 0
     ? `${durationHours}h ${durationMinutes}m`
@@ -1126,30 +1257,542 @@ if (screen === "work") {
   );
 }
 
-  if (screen === "tasks") {
+
+if (screen === "tasks") {
   return (
     <main
-  className={`page screen-transition ${
-    isNavigating ? "navigating" : ""
-  }`}
->
-      <button
-        className="back-button"
-        onClick={goBack}
-      >
+      className={`page screen-transition ${
+        isNavigating ? "navigating" : ""
+      }`}
+    >
+      <button className="back-button" onClick={goBack}>
         ← Back
       </button>
+      
+<div className="tasks-content">
+        
 
-        <div className="tasks-content">
-          <p className="eyebrow">Tasks</p>
-          <h1>Your work, organized.</h1>
-          <p className="description">
-            Tasks will live here.
-          </p>
-        </div>
-      </main>
-    );
+<div className="task-input-container">
+  <input
+    className="task-input"
+    type="text"
+    placeholder="Add task"
+    value={taskText}
+    onChange={(event) => setTaskText(event.target.value)}
+  />
+
+  <button
+    className="task-add-button"
+    type="button"
+    
+onClick={() => {
+  const text = taskText.trim();
+  if (!text) return;
+
+  const taskId = nextTaskId;
+
+  setTasks((current) => [
+    ...current,
+    {
+  id: taskId,
+  text,
+  description: taskDescription.trim(),
+  date: null,
+  completed: false,
+},
+  ]);
+
+  setNextTaskId((current) => current + 1);
+  setActiveTaskId(taskId);
+  setTaskText("");
+  setEditingTaskId(taskId);
+setEditingTaskText(text);
+setEditingTaskDescription("");
+  setTaskDescription("");
+setShowDescriptionInput(false);
+const today = new Date();
+
+setSelectedTaskDate(today);
+setCalendarMonth(today.getMonth());
+setCalendarYear(today.getFullYear());
+
+setShowTaskDatePicker(true);
+setShowMonthYearWheels(false);
+}}
+
+  >
+    + Add
+  </button>
+</div>
+<div className="task-toolbar">
+  <label htmlFor="task-sort">Sort by</label>
+  <select
+    id="task-sort"
+    className="task-sort-select"
+    value={taskSort}
+    onChange={(event) => setTaskSort(event.target.value)}
+  >
+    <option value="dueSoonest">Earliest due date</option>
+    <option value="dueLatest">Latest due date</option>
+    <option value="newest">Newest added</option>
+    <option value="oldest">Oldest added</option>
+  </select>
+</div>
+<div className={`task-list ${showTaskDatePicker ? "calendar-open" : ""}`}>
+  {tasks.length === 0 ? (
+    <div className="task-empty-state">
+      <div className="task-empty-icon">✓</div>
+      <h2>No tasks yet</h2>
+      <p>Add a task above to get started.</p>
+    </div>
+  ) : (
+    
+tasks
+  .filter((task) =>
+    showTaskDatePicker
+      ? task.id === activeTaskId
+      : editingTaskId !== null
+        ? task.id === editingTaskId
+        : true
+  )
+  .sort((a, b) => {
+    if (taskSort === "newest") return b.id - a.id;
+    if (taskSort === "oldest") return a.id - b.id;
+
+    if (!a.date && !b.date) return 0;
+    if (!a.date) return 1;
+    if (!b.date) return -1;
+
+    const difference = a.date.getTime() - b.date.getTime();
+    return taskSort === "dueLatest" ? -difference : difference;
+  })
+  .map((task) => (
+  <div className="task-item" key={task.id}>
+    <div className="task-row">
+      <div className="task-row-main">
+      <button
+        type="button"
+        className={`task-checkbox ${task.completed ? "checked" : ""}`}
+        aria-label={task.completed ? "Mark incomplete" : "Mark complete"}
+        onClick={() =>
+          setTasks((current) =>
+            current.map((item) =>
+              item.id === task.id
+                ? { ...item, completed: !item.completed }
+                : item
+            )
+          )
+        }
+      >
+        {task.completed ? "✓" : ""}
+      </button>
+
+      <div className="task-row-details">
+        {editingTaskId === task.id ? (
+          <input
+            className="task-edit-input"
+            value={editingTaskText}
+            onChange={(event) => setEditingTaskText(event.target.value)}
+            aria-label="Edit task name"
+          />
+        ) : (
+          <span
+            className={`task-row-title ${task.completed ? "completed" : ""}`}
+          >
+            {task.text}
+          </span>
+          
+        )
+        }{editingTaskId === task.id ? (
+  <div className="task-description-edit-wrapper">
+    <textarea
+      className="task-description-input task-description-edit"
+      placeholder="Add a description (optional)"
+      value={editingTaskDescription}
+      maxLength={MAX_DESCRIPTION_LENGTH}
+      onChange={(event) =>
+        setEditingTaskDescription(event.target.value)
+      }
+      rows={2}
+      aria-label="Task description"
+    />
+
+    <span className="task-description-counter">
+      {editingTaskDescription.length}/{MAX_DESCRIPTION_LENGTH}
+    </span>
+  </div>
+) : (
+  task.description?.trim() && (
+    <p className="task-row-description">
+      {task.description}
+    </p>
+  )
+)}
+
+        <span className="task-row-date">
+          <span className="task-date-icon" aria-hidden="true">▦</span>
+          {task.date
+            ? task.date.toLocaleDateString("en-GB", {
+                weekday: "short",
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+              })
+            : "Choose date"}
+        </span>
+
+        {editingTaskId === task.id && (
+          <div className="task-edit-actions">
+            <button
+              type="button"
+              onClick={() => {
+  const updatedText = editingTaskText.trim();
+
+  if (!updatedText) return;
+
+  setTasks((current) =>
+    current.map((item) =>
+      item.id === task.id
+        ? {
+    ...item,
+    text: updatedText,
+    description: editingTaskDescription.trim(),
   }
+        : item
+    )
+  );
+
+  setEditingTaskId(null);
+  setEditingTaskText("");
+  setEditingTaskDescription("");
+  setActiveTaskId(null);
+  setShowTaskDatePicker(false);
+}}
+            >
+              Save
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setEditingTaskId(null);
+                setEditingTaskText("");
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+
+    <div className="task-menu-wrapper">
+      <button
+        type="button"
+        className="task-menu-button"
+        aria-label="Task options"
+        onClick={() =>
+          setOpenTaskMenuId((current) =>
+            current === task.id ? null : task.id
+          )
+        }
+      >
+        ⋯
+      </button>
+
+      {openTaskMenuId === task.id && (
+        <div className="task-menu">
+          <button
+            type="button"
+            onClick={() => {
+  setEditingTaskId(task.id);
+  setEditingTaskText(task.text);
+  setEditingTaskDescription(task.description ?? "");
+  setOpenTaskMenuId(null);
+
+  setActiveTaskId(task.id);
+
+  const dateToEdit = task.date ?? new Date();
+
+  setSelectedTaskDate(dateToEdit);
+  setCalendarMonth(dateToEdit.getMonth());
+  setCalendarYear(dateToEdit.getFullYear());
+
+  setShowMonthYearWheels(false);
+  setShowTaskDatePicker(true);
+}}
+          >
+            Modify
+          </button>
+
+          <button
+            type="button"
+            className="task-delete-button"
+            onClick={() => {
+              setTasks((current) =>
+                current.filter((item) => item.id !== task.id)
+              );
+              setOpenTaskMenuId(null);
+
+              if (editingTaskId === task.id) {
+                setEditingTaskId(null);
+                setEditingTaskText("");
+              }
+            }}
+          >
+            Delete
+          </button>
+        </div>
+      )}
+    </div>
+  </div>
+  {showTaskDatePicker && activeTaskId === task.id && (
+      <div className="task-calendar-edit">
+        
+  <div className="task-calendar">
+    <div className="task-calendar-header">
+      <button
+        type="button"
+        onClick={() => changeCalendarMonth(-1)}
+        aria-label="Previous month"
+      >
+        ‹
+      </button>
+
+      <button
+        type="button"
+        className="task-calendar-month-year"
+        onClick={() => setShowMonthYearWheels((current) => !current)}
+      >
+        {monthNames[calendarMonth]} {calendarYear}
+      </button>
+
+      <button
+        type="button"
+        onClick={() => changeCalendarMonth(1)}
+        aria-label="Next month"
+      >
+        ›
+      </button>
+    </div>
+
+    {showMonthYearWheels ? (
+      <>
+      <div className="task-calendar-wheels">
+        
+
+<div
+  className="task-calendar-wheel"
+  onWheel={(event) => {
+    if (Math.abs(event.deltaY) < 10) return;
+    changeCalendarMonth(event.deltaY > 0 ? 1 : -1);
+  }}
+  onTouchStart={(event) => {
+    (event.currentTarget as HTMLDivElement).dataset.touchY =
+      String(event.touches[0].clientY);
+  }}
+  onTouchEnd={(event) => {
+    const startY = Number(
+      (event.currentTarget as HTMLDivElement).dataset.touchY
+    );
+    const endY = event.changedTouches[0].clientY;
+    const difference = startY - endY;
+
+    if (Math.abs(difference) < 20) return;
+
+    changeCalendarMonth(difference > 0 ? 1 : -1);
+  }}
+>
+  <button
+    type="button"
+    onClick={() => changeCalendarMonth(-1)}
+  >
+    ▲
+  </button>
+  <span>{monthNames[calendarMonth]}</span>
+  <button
+    type="button"
+    onClick={() => changeCalendarMonth(1)}
+  >
+    ▼
+  </button>
+</div>
+
+
+        
+
+<div
+  className="task-calendar-wheel"
+  onWheel={(event) => {
+    if (Math.abs(event.deltaY) < 10) return;
+    changeCalendarYear(event.deltaY > 0 ? 1 : -1);
+  }}
+  onTouchStart={(event) => {
+    (event.currentTarget as HTMLDivElement).dataset.touchY =
+      String(event.touches[0].clientY);
+  }}
+  onTouchEnd={(event) => {
+    const startY = Number(
+      (event.currentTarget as HTMLDivElement).dataset.touchY
+    );
+    const endY = event.changedTouches[0].clientY;
+    const difference = startY - endY;
+
+    if (Math.abs(difference) < 20) return;
+
+    changeCalendarYear(difference > 0 ? 1 : -1);
+  }}
+>
+  <button
+    type="button"
+    onClick={() => changeCalendarYear(-1)}
+  >
+    ▲
+  </button>
+    <span>{calendarYear}</span>
+  <button
+    type="button"
+    onClick={() => changeCalendarYear(1)}
+  >
+    ▼
+  </button>
+</div>
+    </div>
+    <button
+      type="button"
+      className="task-calendar-done"
+      onClick={selectCalendarMonthYear}
+    >
+      Done
+    </button>
+  </>  
+    ) : (
+      <>
+        <div className="task-calendar-weekdays">
+          {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(
+            (day) => (
+              <span key={day}>{day}</span>
+            )
+          )}
+        </div>
+
+        <div className="task-calendar-days">
+          {Array.from(
+            {
+              length: new Date(
+                calendarYear,
+                calendarMonth,
+                1
+              ).getDay(),
+            },
+            (_, index) => (
+              <span key={`empty-${index}`} />
+            )
+          )}
+
+          {Array.from(
+            {
+              length: new Date(
+                calendarYear,
+                calendarMonth + 1,
+                0
+              ).getDate(),
+            },
+            (_, index) => {
+              const day = index + 1;
+              const isSelected =
+                selectedTaskDate.getDate() === day &&
+                selectedTaskDate.getMonth() === calendarMonth &&
+                selectedTaskDate.getFullYear() === calendarYear;
+
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  className={
+                    isSelected ? "selected" : ""
+                  }
+                  
+                onClick={() => {
+                  const chosenDate = new Date(calendarYear, calendarMonth, day);
+
+                  setSelectedTaskDate(chosenDate);
+
+                  if (activeTaskId !== null) {
+  setTasks((current) =>
+    current.map((item) =>
+      item.id === activeTaskId
+        ? {
+            ...item,
+            date: chosenDate,
+            ...(editingTaskId === activeTaskId
+  ? {
+      ...(editingTaskText.trim()
+        ? { text: editingTaskText.trim() }
+        : {}),
+      description: editingTaskDescription.trim(),
+    }
+  : {}),
+          }
+        : item
+    )
+  );
+}
+
+setEditingTaskId(null);
+setEditingTaskText("");
+setEditingTaskDescription("");
+
+                  setActiveTaskId(null);
+                  setShowTaskDatePicker(false);
+                }}
+
+                >
+                  {day}
+                </button>
+              );
+            }
+          )}
+        </div>
+      </>
+        )}
+    </div>
+  </div>
+  )}
+  </div>
+  ))
+)}
+</div>
+
+{!showTaskDatePicker && showDescriptionInput && (
+  <div className="task-description-entry">
+    <textarea
+      className="task-description-input"
+      placeholder="Add a description (optional)..."
+      value={taskDescription}
+      onChange={(event) => setTaskDescription(event.target.value)}
+      rows={3}
+      aria-label="Optional task description"
+    />
+    <button
+      type="button"
+      className="task-description-close"
+      onClick={() => {
+        setTaskDescription("");
+        setShowDescriptionInput(false);
+      }}
+    >
+      Remove description
+    </button>
+  </div>
+)}
+
+
+</div>
+</main>
+  );
+}
+
   if (screen === "history") {
   return (
     <main

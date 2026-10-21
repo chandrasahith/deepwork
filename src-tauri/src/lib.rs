@@ -120,7 +120,10 @@ fn get_active_application() -> Result<String, String> {
 
     let executable_path =
         String::from_utf16_lossy(&path_buffer[..size as usize]);
-
+    println!(
+    "FOCUS DEBUG: title='{}', executable='{}', pid={}",
+    title, executable_path, process_id
+);
     // Return both values, separated by a pipe.
     Ok(format!("{}|{}", title, executable_path))
 }
@@ -1000,43 +1003,85 @@ async fn list_applications() -> Result<Vec<Application>, String> {
     .map_err(|error| error.to_string())?
 }
 
+
 #[tauri::command]
 fn focus_application(app_name: String) -> Result<(), String> {
-    let normalized_name = app_name
-        .trim()
-        .to_lowercase()
-        .replace(' ', "");
+    let safe_name = app_name.trim().replace("'", "''");
 
-    let process_name = match normalized_name.as_str() {
-        "googlechrome" | "chrome" => "chrome",
-        "microsoftedge" | "edge" | "msedge" => "msedge",
-        "visualstudiocode" | "vscode" => "Code",
-        "discord" => "Discord",
-        "calculator" | "calculatorapp" => "CalculatorApp",
-        _ => app_name
-            .trim()
-            .trim_end_matches(".exe"),
-    };
+    if safe_name.is_empty() {
+        return Err("Application name cannot be empty.".to_string());
+    }
 
     let script = format!(
         r#"
-        $process = Get-Process -Name '{}' -ErrorAction SilentlyContinue |
-            Where-Object {{ $_.MainWindowHandle -ne 0 }} |
-            Select-Object -First 1
+        $targetName = '{}'
+        $normalized = $targetName -replace '[^a-zA-Z0-9]', ''
+        $normalized = $normalized.ToLowerInvariant()
 
-        if ($null -eq $process) {{
+        $searchNames = @($targetName)
+
+        switch ($normalized) {{
+            'discord' {{
+                $searchNames += 'Discord'
+            }}
+            'calculator' {{
+                $searchNames += 'CalculatorApp'
+                $searchNames += 'Calculator'
+            }}
+            'calculatorapp' {{
+                $searchNames += 'CalculatorApp'
+                $searchNames += 'Calculator'
+            }}
+            'chrome' {{
+                $searchNames += 'chrome'
+            }}
+            'googlechrome' {{
+                $searchNames += 'chrome'
+            }}
+            'edge' {{
+                $searchNames += 'msedge'
+            }}
+            'microsoftedge' {{
+                $searchNames += 'msedge'
+            }}
+            'vscode' {{
+                $searchNames += 'Code'
+            }}
+            'visualstudiocode' {{
+                $searchNames += 'Code'
+            }}
+        }}
+
+        $processes = @(
+            Get-Process -ErrorAction SilentlyContinue |
+            Where-Object {{
+                $_.MainWindowHandle -ne 0 -and (
+                    $_.ProcessName -in $searchNames -or
+                    $_.MainWindowTitle -like "*$targetName*"
+                )
+            }} |
+            Sort-Object {{
+                if ($_.ProcessName -in $searchNames) {{ 0 }} else {{ 1 }}
+            }}
+        )
+
+        if ($processes.Count -eq 0) {{
+            Write-Error "No visible window found for $targetName"
             exit 1
         }}
 
         $shell = New-Object -ComObject WScript.Shell
 
-        if ($shell.AppActivate($process.Id)) {{
-            exit 0
+        foreach ($process in $processes) {{
+            if ($shell.AppActivate($process.Id)) {{
+                exit 0
+            }}
         }}
 
+        Write-Error "Windows could not activate a window for $targetName"
         exit 2
         "#,
-        process_name
+        safe_name
     );
 
     let output = Command::new("powershell.exe")
@@ -1052,15 +1097,22 @@ fn focus_application(app_name: String) -> Result<(), String> {
     if output.status.success() {
         Ok(())
     } else {
-        let error = String::from_utf8_lossy(&output.stderr);
+        let error = String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .to_string();
 
         Err(format!(
             "Could not focus {}. {}",
             app_name,
-            error.trim()
+            if error.is_empty() {
+                "No matching window could be activated.".to_string()
+            } else {
+                error
+            }
         ))
     }
 }
+
 #[tauri::command]
 fn launch_application(app_name: String) -> Result<(), String> {
     let output = Command::new("powershell.exe")
