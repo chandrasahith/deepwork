@@ -13,6 +13,7 @@ type Screen = "welcome" | "home" | "work" | "tasks" | "history" | "timer" | "app
 type Application = {
   name: string;
   path: string;
+  executable: string | null;
 };
 type SessionHistory = {
   sessionDate: string;
@@ -40,11 +41,58 @@ const [pausedSeconds, setPausedSeconds] = useState(0);
 const [plannedSessionSeconds, setPlannedSessionSeconds] = useState(0);
 const [applications, setApplications] = useState<string[]>([]);
 const [taskText, setTaskText] = useState("");
+const [showTaskForm, setShowTaskForm] = useState(false);
+const [draftTaskText, setDraftTaskText] = useState("");
+const [draftTaskDescription, setDraftTaskDescription] = useState("");
+const [draftTaskDate, setDraftTaskDate] = useState<Date | null>(null);
 const [taskDescription, setTaskDescription] = useState("");
 const MAX_DESCRIPTION_LENGTH = 250;
 const [showDescriptionInput, setShowDescriptionInput] = useState(false);
-
 const [editingTaskDescription, setEditingTaskDescription] = useState("");
+const [activeApplication, setActiveApplication] = useState<string | null>(null);
+const workspaceContentRef = useRef<HTMLElement | null>(null);
+
+useEffect(() => {
+  const workspace = workspaceContentRef.current;
+
+  if (!workspace || !activeApplication) {
+    return;
+  }
+
+  let resizeFrame = 0;
+
+  const resizeEmbeddedWindow = () => {
+    const rect = workspace.getBoundingClientRect();
+
+    if (rect.width <= 0 || rect.height <= 0) {
+      return;
+    }
+
+    cancelAnimationFrame(resizeFrame);
+
+    resizeFrame = requestAnimationFrame(() => {
+      void invoke("resize_embedded_window", {
+        x: 0,
+        y: 0,
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      }).catch((error) => {
+        console.error("Failed to resize embedded window:", error);
+      });
+    });
+  };
+
+  const observer = new ResizeObserver(resizeEmbeddedWindow);
+
+  observer.observe(workspace);
+  resizeEmbeddedWindow();
+
+  return () => {
+    observer.disconnect();
+    cancelAnimationFrame(resizeFrame);
+  };
+}, [activeApplication]);
+
 const [tasks, setTasks] = useState<
   {
     id: number;
@@ -87,12 +135,9 @@ const changeCalendarMonth = (direction: number) => {
   );
 };
 
-const changeCalendarYear = (direction: number) => {
-  setCalendarYear((year) => year + direction);
-
-  setCalendarMonth(new Date().getMonth());
+const changeCalendarYear = (difference: number) => {
+  setCalendarYear((currentYear) => currentYear + difference);
 };
-
 const selectCalendarMonthYear = () => {
   setSelectedTaskDate(
     new Date(calendarYear, calendarMonth, selectedTaskDate.getDate())
@@ -131,6 +176,10 @@ const [sessionHistory, setSessionHistory] = useState<SessionHistory[]>([]);
 const [historyPage, setHistoryPage] = useState(1);
 const [sessionStartedAt, setSessionStartedAt] = useState<Date | null>(null);
 const [isFocusPaused, setIsFocusPaused] = useState(false);
+const [isTimerManuallyPaused, setIsTimerManuallyPaused] = useState(false);
+const [isTimerExpanded, setIsTimerExpanded] = useState(false);
+const [continueWorking, setContinueWorking] = useState(false);
+const [showSessionTaskForm, setShowSessionTaskForm] = useState(false);
 const [focusLockSupport, setFocusLockSupport] = useState<string | null>(null);
 useEffect(() => {
   const checkFocusLockSupport = async () => {
@@ -163,31 +212,37 @@ useEffect(() => {
     return;
   }
 
-  if (applications.length === 0) {
-    setIsFocusPaused(false);
-    return;
-  }
+ 
 
   let checking = false;
 
   const normalizeAppName = (name: string) => {
-    const fileName = name
-      .split(/[\\/]/)
-      .pop() ?? name;
+  const fileName = name.split(/[\\/]/).pop() ?? name;
 
-    const normalized = fileName
-      .replace(/\.exe$/i, "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, "");
+  return fileName
+    .replace(/\.exe$/i, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
 
     const aliases: Record<string, string> = {
-      calculator: "calculator",
-      calculatorapp: "calculator",
-      googlechrome: "chrome",
-      chrome: "chrome",
-      microsoftedge: "msedge",
-      msedge: "msedge",
-    };
+  calculator: "calculator",
+  calculatorapp: "calculator",
+
+  googlechrome: "chrome",
+  chrome: "chrome",
+
+  microsoftedge: "msedge",
+  msedge: "msedge",
+  edge: "msedge",
+
+  visualstudiocode: "code",
+  vscode: "code",
+  code: "code",
+
+  asusmyasus: "myasus",
+  myasus: "myasus",
+};
 
     return aliases[normalized] ?? normalized;
   };
@@ -238,13 +293,35 @@ const matchedApplication = applications.find((app) => {
   const selectedKey = normalizeAppName(app);
 
   return (
+    selectedKey === activeKey ||
     selectedKey === activeTitleKey ||
-    selectedKey === activeKey
+    activeTitleKey.includes(selectedKey) ||
+    activeKey.includes(selectedKey)
   );
 });
 
 const isAllowed = Boolean(matchedApplication);
+if (applications.length === 0) {
+  try {
+    const activeApplication = await invoke<string>(
+      "get_active_application"
+    );
 
+    const [, activePath = ""] = activeApplication.split("|");
+
+    const isDeepworkActive =
+      activePath.toLowerCase().includes("deepwork");
+
+    setIsFocusPaused(!isDeepworkActive);
+  } catch (error) {
+    console.error(
+      "Failed to check active application:",
+      error
+    );
+  }
+
+  return;
+}
 
 console.log("Selected app keys:", applications.map(normalizeAppName));
 console.log("Active app key:", activeKey);
@@ -297,13 +374,19 @@ const latestIsAllowed = Boolean(latestMatchedApplication);
   }
 
   const targetApplication =
-    lastAllowedApplicationRef.current ?? applications[0];
+  lastAllowedApplicationRef.current ??
+  applications[0] ??
+  null;
 
-  if (targetApplication) {
-    await invoke("focus_application", {
-      appName: targetApplication,
-    });
-  }
+if (targetApplication) {
+  await invoke("focus_application", {
+    appName: targetApplication,
+  });
+} else {
+  console.log(
+    "No applications selected. Focus restrictions remain active, but there is no selected app to refocus."
+  );
+}
 }
 
 console.log("Active window title:", activeTitle);
@@ -381,11 +464,11 @@ useEffect(() => {
 
 
 const timerLastTickRef = useRef<number | null>(null);
-const timerPausedRef = useRef(isFocusPaused);
+const timerPausedRef = useRef(isFocusPaused || isTimerManuallyPaused);
 
 useEffect(() => {
-  timerPausedRef.current = isFocusPaused;
-}, [isFocusPaused]);
+  timerPausedRef.current = isFocusPaused || isTimerManuallyPaused;
+}, [isFocusPaused, isTimerManuallyPaused]);
 
 useEffect(() => {
   if (screen !== "session") {
@@ -924,6 +1007,9 @@ setShowApplicationPicker(true);
     setPausedSeconds(0);
     setSessionStartedAt(new Date());
     setIsFocusPaused(false);
+    setIsTimerManuallyPaused(false);
+    setIsTimerExpanded(false);
+    setContinueWorking(false);
 
     navigateTo("session");
   } catch (error) {
@@ -935,7 +1021,7 @@ setShowApplicationPicker(true);
   }
 }}
 >
-  Start Work
+  Start Session
 </button>
 
         
@@ -948,243 +1034,198 @@ if (screen === "session") {
   const sessionHours = Math.floor(sessionSeconds / 3600);
   const sessionMinutes = Math.floor((sessionSeconds % 3600) / 60);
   const sessionRemainingSeconds = Math.floor(sessionSeconds % 60);
+  const formattedTime = `${String(sessionHours).padStart(2, "0")}:${String(sessionMinutes).padStart(2, "0")}:${String(sessionRemainingSeconds).padStart(2, "0")}`;
+
+  const finishSession = () => {
+    if (sessionStartedAt) {
+      const startedAt = sessionStartedAt;
+      const sessionDate = startedAt.toLocaleDateString(undefined, {
+        day: "2-digit", month: "short", year: "numeric",
+      });
+      const startedTime = startedAt.toLocaleTimeString(undefined, {
+        hour: "2-digit", minute: "2-digit",
+      });
+      const totalSessionSeconds = plannedSessionSeconds;
+      const totalFocusSeconds = Math.floor(focusedSeconds);
+      const durationHours = Math.floor(totalSessionSeconds / 3600);
+      const durationMinutes = Math.floor((totalSessionSeconds % 3600) / 60);
+      const durationSeconds = totalSessionSeconds % 60;
+      const focusHours = Math.floor(totalFocusSeconds / 3600);
+      const focusMinutes = Math.floor((totalFocusSeconds % 3600) / 60);
+      const focusSecondsRemaining = totalFocusSeconds % 60;
+      const duration = durationHours > 0
+        ? `${durationHours}h ${durationMinutes}m`
+        : durationMinutes > 0 ? `${durationMinutes}m ${durationSeconds}s` : `${durationSeconds}s`;
+      const focusTime = focusHours > 0
+        ? `${focusHours}h ${focusMinutes}m`
+        : focusMinutes > 0 ? `${focusMinutes}m ${focusSecondsRemaining}s` : `${focusSecondsRemaining}s`;
+      const newSession: SessionHistory = {
+        sessionDate, startedTime, duration, focusTime, selectedApps: [...applications],
+      };
+      setSessionHistory((current) => {
+        const updatedHistory = [newSession, ...current];
+        invoke("save_history", {
+          history: updatedHistory.map((session) => ({
+            session_date: session.sessionDate,
+            started_time: session.startedTime,
+            duration: session.duration,
+            focus_time: session.focusTime,
+            selected_apps: session.selectedApps,
+          })),
+        }).catch((error) => console.error("Failed to save history:", error));
+        return updatedHistory;
+      });
+    }
+    setSessionSeconds(0);
+    setFocusedSeconds(0);
+    setPausedSeconds(0);
+    setSessionStartedAt(null);
+    setIsFocusPaused(false);
+    setIsTimerManuallyPaused(false);
+    setContinueWorking(false);
+    setShowSessionTaskForm(false);
+    setApplications([]);
+    setScreen("home");
+  };
+
+  const addSessionTask = () => {
+    if (!draftTaskText.trim()) return;
+    setTasks((current) => [...current, {
+      id: nextTaskId,
+      text: draftTaskText.trim(),
+      description: draftTaskDescription.trim(),
+      date: draftTaskDate,
+      completed: false,
+    }]);
+    setNextTaskId((current) => current + 1);
+    setDraftTaskText("");
+    setDraftTaskDescription("");
+    setDraftTaskDate(null);
+    setShowSessionTaskForm(false);
+  };
 
   return (
-    <main
-  className={`session-screen screen-transition ${
-    isNavigating ? "navigating" : ""
-  }`}
->
-      <div className="session-content">
-        <p className="session-label">Deepwork</p>
+    <main className={`session-screen screen-transition ${isNavigating ? "navigating" : ""}`}>
+      <button className="session-fullscreen-button" aria-label="Toggle fullscreen" onClick={async () => {
+        try {
+          const currentWindow = getCurrentWindow();
+          await currentWindow.setFullscreen(!(await currentWindow.isFullscreen()));
+        } catch (error) {
+          console.error("Could not toggle fullscreen:", error);
+        }
+      }}>⛶</button>
 
-        <div
-  className={`session-time ${
-    sessionSeconds === 0 ? "session-complete" : ""
-  }`}
->
-          {String(sessionHours).padStart(2, "0")}:
-          {String(sessionMinutes).padStart(2, "0")}:
-          {String(sessionRemainingSeconds).padStart(2, "0")}
-        </div>
+      <div
+        className={`session-timer-dock ${isTimerExpanded ? "expanded" : "collapsed"}`}
+        onMouseEnter={() => setIsTimerExpanded(true)}
+        onMouseLeave={() => setIsTimerExpanded(false)}
+      >
+        <button className="timer-pill" onClick={() => setIsTimerExpanded((current) => !current)} aria-label="Show timer controls">
+          <span className={`timer-status-dot ${isTimerManuallyPaused || isFocusPaused ? "paused" : "running"}`} />
+          <span>{formattedTime}</span>
+          {isTimerManuallyPaused && <span className="timer-paused-label">Paused</span>}
+        </button>
+        {isTimerExpanded && (
+          <div className="session-timer-controls">
+            <span className="timer-controls-time">{formattedTime}</span>
+            <button onClick={() => setIsTimerManuallyPaused((paused) => !paused)} disabled={sessionSeconds <= 0 || continueWorking}>
+              {isTimerManuallyPaused ? "Resume" : "Pause"}
+            </button>
+            <button className="timer-stop-locked" disabled title="The session cannot be ended early from this control">🔒 Stop</button>
+            <button onClick={() => setShowSessionTaskForm((show) => !show)}>+ Add Task</button>
+          </div>
+        )}
+      </div>
 
-        {sessionSeconds > 0 ? (
-  <>
+      <div className="session-workspace">
+        <header className="workspace-heading">
+          <div>
+            <p className="session-label">Deepwork</p>
+            <h1>Workspace</h1>
+          </div>
+          <span className="workspace-mode">{continueWorking ? "Continue working" : sessionSeconds <= 0 ? "Time complete" : "Focus session"}</span>
+        </header>
+
         {isFocusPaused && (
-  <div className="focus-warning">
-    <strong>Focus paused</strong>
-    <p>
-      Return to a selected app to continue your session.
-    </p>
-  </div>
-)}
+          <div className="focus-warning">
+            <strong>Focus paused</strong>
+            <p>Return to a selected app to continue your session.</p>
+          </div>
+        )}
 
-    {/* Keep the rest of your existing session content here */}
-    {applications.length > 0 && (
-      <div className="session-applications">
-        <p>Applications</p>
-
-        {applications.map((application) => (
-          <span
-            className="session-application"
-            key={application}
-          >
-            {application.split("\\").pop()}
-          </span>
-        ))}
-      </div>
-    )}
-
+        <nav className="workspace-app-tabs" aria-label="Workspace applications">
+  {applications.map((application) => (
     <button
-  className="end-session-button"
-  onClick={() => {
-  if (sessionStartedAt) {
-    const startedAt = sessionStartedAt;
-
-    const sessionDate = startedAt.toLocaleDateString(
-      undefined,
-      {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      }
-    );
-
-    const startedTime = startedAt.toLocaleTimeString(
-      undefined,
-      {
-        hour: "2-digit",
-        minute: "2-digit",
-      }
-    );
-
-    const totalSessionSeconds = plannedSessionSeconds;
-    const totalFocusSeconds = focusedSeconds;
-
-    const durationHours = Math.floor(
-      totalSessionSeconds / 3600
-    );
-
-    const durationMinutes = Math.floor(
-      (totalSessionSeconds % 3600) / 60
-    );
-
-    const durationSeconds =
-      totalSessionSeconds % 60;
-
-    const focusHours = Math.floor(totalFocusSeconds / 3600);
-
-    const focusMinutes = Math.floor(
-      (totalFocusSeconds % 3600) / 60
-    );
-
-    const focusSecondsRemaining = Math.floor(totalFocusSeconds % 60);
-    const duration =
-  durationHours > 0
-    ? `${durationHours}h ${durationMinutes}m`
-    : durationMinutes > 0
-      ? `${durationMinutes}m ${durationSeconds}s`
-      : `${durationSeconds}s`;
-      const focusTime =
-  focusHours > 0
-    ? `${focusHours}h ${focusMinutes}m`
-    : focusMinutes > 0
-      ? `${focusMinutes}m ${focusSecondsRemaining}s`
-      : `${focusSecondsRemaining}s`;
-
-const newSession: SessionHistory = {
-  sessionDate,
-  startedTime,
-  duration,
-  focusTime,
-  selectedApps: [...applications],
-};
-
-
-setSessionHistory((current) => {
-  const updatedHistory = [newSession, ...current];
-
-  invoke("save_history", {
-    history: updatedHistory.map((session) => ({
-  session_date: session.sessionDate,
-  started_time: session.startedTime,
-  duration: session.duration,
-  focus_time: session.focusTime,
-  selected_apps: session.selectedApps,
-})),
-  }).catch((error) => {
-    console.error("Failed to save history:", error);
-  });
-
-  return updatedHistory;
-});
-  setSessionSeconds(0);
-  setFocusedSeconds(0);
-  setPausedSeconds(0);
-  setSessionStartedAt(null);
-  setIsFocusPaused(false);
-  setApplications([]);
-  setScreen("home");
-}}
-  }
+      key={application}
+      type="button"
+      className={`workspace-app-tab ${
+        activeApplication === application ? "active" : ""
+      }`}
+      onClick={() => setActiveApplication(application)}
+    >
+      {application.split(/[\\/]/).pop()}
+    </button>
+  ))}
+</nav>
+<section
+  className="workspace-app-content"
+  ref={workspaceContentRef}
 >
-  End session
-</button>
-  </>
-) : (
-  <>
-    <p className="session-status">
-      Your planned work time is complete.
-    </p>
+  {activeApplication ? (
+    <div className="workspace-app-placeholder">
+      <h2>{activeApplication.split(/[\\/]/).pop()}</h2>
+      <p>
+        The application workspace will appear here once native
+        window embedding is implemented.
+      </p>
+    </div>
+  ) : (
+    <div className="workspace-app-placeholder">
+      <h2>No application selected</h2>
+      <p>Select an application before starting your session.</p>
+    </div>
+  )}
+</section>
 
-    <button
-  className="end-session-button"
-  onClick={() => {
-  if (sessionStartedAt) {
-    const startedAt = sessionStartedAt;
+        
 
-    const sessionDate = startedAt.toLocaleDateString(
-      undefined,
-      {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      }
-    );
-
-    const startedTime = startedAt.toLocaleTimeString(
-      undefined,
-      {
-        hour: "2-digit",
-        minute: "2-digit",
-      }
-    );
-
-    const totalSessionSeconds = plannedSessionSeconds;
-
-    const durationHours = Math.floor(
-      totalSessionSeconds / 3600
-    );
-
-    const durationMinutes = Math.floor(
-      (totalSessionSeconds % 3600) / 60
-    );
-
-    const durationSeconds =
-      totalSessionSeconds % 60;
-
-    const duration =
-      durationHours > 0
-        ? `${durationHours}h ${durationMinutes}m`
-        : durationMinutes > 0
-          ? `${durationMinutes}m ${durationSeconds}s`
-          : `${durationSeconds}s`;
-
-    const newSession: SessionHistory = {
-  sessionDate,
-  startedTime,
-  duration,
-  focusTime: duration,
-  selectedApps: [...applications],
-};
-
-setSessionHistory((current) => {
-  const updatedHistory = [newSession, ...current];
-
-  invoke("save_history", {
-    history: updatedHistory.map((session) => ({
-  session_date: session.sessionDate,
-  started_time: session.startedTime,
-  duration: session.duration,
-  focus_time: session.focusTime,
-  selected_apps: session.selectedApps,
-})),
-  }).catch((error) => {
-    console.error("Failed to save history:", error);
-  });
-
-  return updatedHistory;
-});
-  }
-
-  setSessionSeconds(0);
-  setFocusedSeconds(0);
-  setPausedSeconds(0);
-  setSessionStartedAt(null);
-  setIsFocusPaused(false);
-  setApplications([]);
-  setScreen("home");
-}}
->
-  Done
-</button>
-
-  </>
-)}
+        {sessionSeconds <= 0 && !continueWorking && (
+          <section className="session-complete-card">
+            <h2>Your planned time is complete.</h2>
+            <p>Your focus restrictions will remain active if you continue working.</p>
+            <div className="session-complete-actions">
+              <button className="session-end-primary" onClick={finishSession}>End Session</button>
+              <button className="session-continue-button" onClick={() => { setContinueWorking(true); setIsTimerManuallyPaused(false); }}>Continue Working</button>
+            </div>
+          </section>
+        )}
+        {continueWorking && (
+          <div className="continue-working-note">Timer complete · Focus monitoring remains active.</div>
+        )}
       </div>
+      <button
+  type="button"
+  onClick={async () => {
+    try {
+      const message = await invoke<string>(
+        "embed_application_window",
+        { processName: "Discord.exe" }
+      );
+
+      console.log(message);
+      window.alert(message);
+    } catch (error) {
+      console.error("Discord embedding failed:", error);
+      window.alert(`Discord embedding failed: ${error}`);
+    }
+  }}
+>
+  Test Discord Embedding
+</button>
     </main>
   );
 }
+
   if (screen === "home") {
   return (
   <main
@@ -1285,46 +1326,128 @@ if (screen === "tasks") {
     className="task-add-button"
     type="button"
     
+
 onClick={() => {
   const text = taskText.trim();
   if (!text) return;
 
-  const taskId = nextTaskId;
-
-  setTasks((current) => [
-    ...current,
-    {
-  id: taskId,
-  text,
-  description: taskDescription.trim(),
-  date: null,
-  completed: false,
-},
-  ]);
-
-  setNextTaskId((current) => current + 1);
-  setActiveTaskId(taskId);
+  setDraftTaskText(text);
+  setDraftTaskDescription("");
+  setDraftTaskDate(null);
   setTaskText("");
-  setEditingTaskId(taskId);
-setEditingTaskText(text);
-setEditingTaskDescription("");
-  setTaskDescription("");
-setShowDescriptionInput(false);
-const today = new Date();
-
-setSelectedTaskDate(today);
-setCalendarMonth(today.getMonth());
-setCalendarYear(today.getFullYear());
-
-setShowTaskDatePicker(true);
-setShowMonthYearWheels(false);
+  setShowTaskForm(true);
 }}
+
 
   >
     + Add
   </button>
 </div>
-<div className="task-toolbar">
+{showTaskForm && (
+  <div className="task-form task-form-modern-card">
+    <div className="task-form-header">
+      <div>
+        <h2>Add a new task</h2>
+        <p>Capture your task and stay focused.</p>
+      </div>
+      <button
+        type="button"
+        className="task-form-close"
+        aria-label="Close task form"
+        onClick={() => {
+          setShowTaskForm(false);
+          setDraftTaskText("");
+          setDraftTaskDescription("");
+          setDraftTaskDate(null);
+          setShowTaskDatePicker(false);
+          setActiveTaskId(null);
+          setShowMonthYearWheels(false);
+        }}
+      >
+        ×
+      </button>
+    </div>
+    <label className="task-form-field-label" htmlFor="new-task-title">Task name</label>
+    <input
+      id="new-task-title"
+      className="task-input"
+      type="text"
+      placeholder="Task title"
+      value={draftTaskText}
+      onChange={(event) => setDraftTaskText(event.target.value)}
+    />
+
+    <label className="task-form-field-label" htmlFor="new-task-description">Description</label>
+    <textarea
+      id="new-task-description"
+      placeholder="Description (optional)"
+      value={draftTaskDescription}
+      maxLength={MAX_DESCRIPTION_LENGTH}
+      onChange={(event) =>
+        setDraftTaskDescription(event.target.value)
+      }
+    />
+
+<button
+  type="button"
+  className="task-date-button"
+  onClick={() => {
+    const initialDate = draftTaskDate ?? new Date();
+
+    setSelectedTaskDate(initialDate);
+    setCalendarMonth(initialDate.getMonth());
+    setCalendarYear(initialDate.getFullYear());
+    setActiveTaskId(null);
+    setShowMonthYearWheels(false);
+    setShowTaskDatePicker(true);
+  }}
+>
+  {draftTaskDate
+    ? `Due date: ${draftTaskDate.toLocaleDateString()}`
+    : "Set due date (optional)"}
+</button>
+
+    <div className="task-form-actions">
+      <button
+        type="button"
+        onClick={() => {
+          setShowTaskForm(false);
+          setDraftTaskText("");
+          setDraftTaskDescription("");
+          setDraftTaskDate(null);
+        }}
+      >
+        Cancel
+      </button>
+
+      <button
+        type="button"
+        disabled={!draftTaskText.trim()}
+        onClick={() => {
+          setTasks((current) => [
+            ...current,
+            {
+              id: nextTaskId,
+              text: draftTaskText.trim(),
+              description: draftTaskDescription.trim(),
+              date: draftTaskDate,
+              completed: false,
+            },
+          ]);
+
+          setNextTaskId((current) => current + 1);
+          setShowTaskForm(false);
+          setDraftTaskText("");
+          setDraftTaskDescription("");
+          setDraftTaskDate(null);
+        }}
+      >
+        Save task
+      </button>
+    </div>
+  </div>
+)}
+{!showTaskForm && <div className="task-toolbar">
   <label htmlFor="task-sort">Sort by</label>
   <select
     id="task-sort"
@@ -1337,7 +1460,8 @@ setShowMonthYearWheels(false);
     <option value="newest">Newest added</option>
     <option value="oldest">Oldest added</option>
   </select>
-</div>
+</div>}
+{!showTaskForm && (
 <div className={`task-list ${showTaskDatePicker ? "calendar-open" : ""}`}>
   {tasks.length === 0 ? (
     <div className="task-empty-state">
@@ -1349,11 +1473,9 @@ setShowMonthYearWheels(false);
     
 tasks
   .filter((task) =>
-    showTaskDatePicker
-      ? task.id === activeTaskId
-      : editingTaskId !== null
-        ? task.id === editingTaskId
-        : true
+    editingTaskId !== null
+      ? task.id === editingTaskId
+      : true
   )
   .sort((a, b) => {
     if (taskSort === "newest") return b.id - a.id;
@@ -1429,17 +1551,34 @@ tasks
   )
 )}
 
-        <span className="task-row-date">
-          <span className="task-date-icon" aria-hidden="true">▦</span>
-          {task.date
-            ? task.date.toLocaleDateString("en-GB", {
-                weekday: "short",
-                day: "2-digit",
-                month: "short",
-                year: "numeric",
-              })
-            : "Choose date"}
-        </span>
+        
+<button
+  type="button"
+  className="task-row-date task-date-button"
+  onClick={() => {
+    setActiveTaskId(task.id);
+
+    const dateToEdit = task.date ?? new Date();
+
+    setSelectedTaskDate(dateToEdit);
+    setCalendarMonth(dateToEdit.getMonth());
+    setCalendarYear(dateToEdit.getFullYear());
+
+    setShowMonthYearWheels(false);
+    setShowTaskDatePicker(true);
+  }}
+>
+  <span className="task-date-icon" aria-hidden="true">▦</span>
+  {task.date
+    ? task.date.toLocaleDateString("en-GB", {
+        weekday: "short",
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      })
+    : "Choose date"}
+</button>
+
 
         {editingTaskId === task.id && (
           <div className="task-edit-actions">
@@ -1546,7 +1685,16 @@ tasks
       )}
     </div>
   </div>
-  {showTaskDatePicker && activeTaskId === task.id && (
+
+  </div>
+  ))
+)}
+</div>
+)}
+
+  {showTaskDatePicker && (showTaskForm ? activeTaskId === null : activeTaskId !== null) && (
+      <div className="task-calendar-overlay">
+      <div className="task-calendar-modal">
       <div className="task-calendar-edit">
         
   <div className="task-calendar">
@@ -1574,6 +1722,18 @@ tasks
       >
         ›
       </button>
+      <button
+  type="button"
+  className="task-calendar-close"
+  aria-label="Close calendar"
+  onClick={() => {
+    setShowTaskDatePicker(false);
+    setShowMonthYearWheels(false);
+    setActiveTaskId(null);
+  }}
+>
+  ×
+</button>
     </div>
 
     {showMonthYearWheels ? (
@@ -1713,39 +1873,42 @@ tasks
                     isSelected ? "selected" : ""
                   }
                   
-                onClick={() => {
-                  const chosenDate = new Date(calendarYear, calendarMonth, day);
+onClick={() => {
+  const chosenDate = new Date(calendarYear, calendarMonth, day);
 
-                  setSelectedTaskDate(chosenDate);
+  setSelectedTaskDate(chosenDate);
 
-                  if (activeTaskId !== null) {
-  setTasks((current) =>
-    current.map((item) =>
-      item.id === activeTaskId
-        ? {
-            ...item,
-            date: chosenDate,
-            ...(editingTaskId === activeTaskId
-  ? {
-      ...(editingTaskText.trim()
-        ? { text: editingTaskText.trim() }
-        : {}),
-      description: editingTaskDescription.trim(),
-    }
-  : {}),
-          }
-        : item
-    )
-  );
-}
+  if (showTaskForm && activeTaskId === null) {
+    setDraftTaskDate(chosenDate);
+  } else if (activeTaskId !== null) {
+    setTasks((current) =>
+      current.map((item) =>
+        item.id === activeTaskId
+          ? {
+              ...item,
+              date: chosenDate,
+              ...(editingTaskId === activeTaskId
+                ? {
+                    ...(editingTaskText.trim()
+                      ? { text: editingTaskText.trim() }
+                      : {}),
+                    description: editingTaskDescription.trim(),
+                  }
+                : {}),
+            }
+          : item
+      )
+    );
 
-setEditingTaskId(null);
-setEditingTaskText("");
-setEditingTaskDescription("");
+    setEditingTaskId(null);
+    setEditingTaskText("");
+    setEditingTaskDescription("");
+  }
 
-                  setActiveTaskId(null);
-                  setShowTaskDatePicker(false);
-                }}
+  setActiveTaskId(null);
+  setShowTaskDatePicker(false);
+  setShowMonthYearWheels(false);
+}}
 
                 >
                   {day}
@@ -1758,11 +1921,9 @@ setEditingTaskDescription("");
         )}
     </div>
   </div>
-  )}
   </div>
-  ))
-)}
-</div>
+      </div>
+  )}
 
 {!showTaskDatePicker && showDescriptionInput && (
   <div className="task-description-entry">
@@ -1947,7 +2108,7 @@ return (
       )`,
     }}
   >
-    <p>welcome Sahith,</p>
+    <p>welcome user,</p>
 
     <button className="start-work">
       lets get into the work
