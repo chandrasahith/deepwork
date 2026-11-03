@@ -36,14 +36,31 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_HIDE,
     SW_SHOW,
 };
+use std::collections::HashMap;
+
 struct EmbeddedWindowState {
     hwnd: isize,
     original_parent: isize,
     original_style: isize,
+    original_rect: windows::Win32::Foundation::RECT,
 }
 
-static EMBEDDED_WINDOW: OnceLock<Mutex<Option<EmbeddedWindowState>>> =
+struct EmbeddedWindows {
+    windows: HashMap<String, EmbeddedWindowState>,
+    active_application: Option<String>,
+}
+
+static EMBEDDED_WINDOWS: OnceLock<Mutex<EmbeddedWindows>> =
     OnceLock::new();
+
+fn embedded_windows() -> &'static Mutex<EmbeddedWindows> {
+    EMBEDDED_WINDOWS.get_or_init(|| {
+        Mutex::new(EmbeddedWindows {
+            windows: HashMap::new(),
+            active_application: None,
+        })
+    })
+}
 #[tauri::command]
 fn open_apps_folder() -> Result<(), String> {
     Command::new("explorer.exe")
@@ -1144,9 +1161,22 @@ fn focus_application(app_name: String) -> Result<(), String> {
 
 #[tauri::command]
 fn launch_application(app_name: String) -> Result<(), String> {
+    let app_name = app_name.trim().to_string();
+
+    if app_name.is_empty() {
+        return Err("Application name cannot be empty.".to_string());
+    }
+
+    // Reuse an existing application window when possible.
+    if focus_application(app_name.clone()).is_ok() {
+        return Ok(());
+    }
+
+    // No existing window could be activated, so try launching the app.
     let output = Command::new("powershell.exe")
         .args([
             "-NoProfile",
+            "-NonInteractive",
             "-Command",
             "Get-StartApps | ConvertTo-Json -Compress",
         ])
@@ -1154,7 +1184,7 @@ fn launch_application(app_name: String) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
 
     if !output.status.success() {
-        return Err("Could not retrieve Windows app list".to_string());
+        return Err("Could not retrieve Windows app list.".to_string());
     }
 
     let apps: serde_json::Value =
@@ -1164,7 +1194,7 @@ fn launch_application(app_name: String) -> Result<(), String> {
     let apps = match apps {
         serde_json::Value::Array(apps) => apps,
         serde_json::Value::Object(_) => vec![apps],
-        _ => return Err("Unexpected Windows app list".to_string()),
+        _ => return Err("Unexpected Windows app list.".to_string()),
     };
 
     let app_id = apps
@@ -1177,7 +1207,9 @@ fn launch_application(app_name: String) -> Result<(), String> {
         })
         .and_then(|app| app.get("AppID"))
         .and_then(|id| id.as_str())
-        .ok_or_else(|| format!("Could not find Windows App ID for {app_name}"))?;
+        .ok_or_else(|| {
+            format!("Could not find Windows App ID for {app_name}")
+        })?;
 
     Command::new("explorer.exe")
         .arg(format!("shell:AppsFolder\\{app_id}"))
@@ -1192,63 +1224,75 @@ fn find_application_window(
     process_name: String,
 ) -> Result<Option<isize>, String> {
     use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, IsWindowVisible,
+        GetWindowThreadProcessId,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::core::{BOOL, PWSTR};
+    use windows::Win32::Foundation::LPARAM;
 
     struct SearchData {
         process_name: String,
-        result: Option<isize>,
+        titled_window: Option<isize>,
+        fallback_window: Option<isize>,
     }
 
     unsafe extern "system" fn enum_window(
         hwnd: HWND,
         lparam: LPARAM,
-    ) -> windows::core::BOOL {
+    ) -> BOOL {
         let data = unsafe {
             &mut *(lparam.0 as *mut SearchData)
         };
 
         if !unsafe { IsWindowVisible(hwnd).as_bool() } {
-            return windows::core::BOOL(1);
+            return BOOL(1);
         }
 
         let mut process_id = 0u32;
 
         unsafe {
-            GetWindowThreadProcessId(
-                hwnd,
-                Some(&mut process_id),
-            );
+            GetWindowThreadProcessId(hwnd, Some(&mut process_id));
         }
 
         if process_id == 0 {
-            return windows::core::BOOL(1);
+            return BOOL(1);
         }
 
-        let Ok(process) = (unsafe {
+        let process = match unsafe {
             OpenProcess(
                 PROCESS_QUERY_LIMITED_INFORMATION,
                 false,
                 process_id,
             )
-        }) else {
-            return windows::core::BOOL(1);
+        } {
+            Ok(process) => process,
+            Err(_) => return BOOL(1),
         };
 
         let mut buffer = [0u16; 1024];
         let mut size = buffer.len() as u32;
 
-        let Ok(()) = (unsafe {
-            QueryFullProcessImageNameW(
-                process,
-                windows::Win32::System::Threading::PROCESS_NAME_FORMAT(0),
-                windows::core::PWSTR(buffer.as_mut_ptr()),
-                &mut size,
-            )
-        }) else {
-            return windows::core::BOOL(1);
-        };
+        if unsafe {
+    QueryFullProcessImageNameW(
+        process,
+        windows::Win32::System::Threading::PROCESS_NAME_FORMAT(0),
+        PWSTR(buffer.as_mut_ptr()),
+        &mut size,
+    )
+}
+.is_err()
+{
+    return BOOL(1);
+}
 
-        let executable =
-            String::from_utf16_lossy(&buffer[..size as usize]);
+        let executable = String::from_utf16_lossy(
+            &buffer[..size as usize],
+        );
 
         let executable = executable
             .rsplit(['\\', '/'])
@@ -1256,35 +1300,65 @@ fn find_application_window(
             .unwrap_or("")
             .to_lowercase();
 
-        if executable == data.process_name.to_lowercase() {
-    data.result = Some(hwnd.0 as isize);
-    return windows::core::BOOL(1);
-}
+        if executable != data.process_name {
+            return BOOL(1);
+        }
 
-        windows::core::BOOL(1)
+        if data.fallback_window.is_none() {
+            data.fallback_window = Some(hwnd.0 as isize);
+        }
+
+        let title_length = unsafe {
+            GetWindowTextLengthW(hwnd)
+        };
+
+        if title_length > 0 {
+            data.titled_window = Some(hwnd.0 as isize);
+
+            // Continue enumeration to prefer the last
+            // matching titled window.
+        }
+
+        BOOL(1)
     }
 
-    let mut data = SearchData {
-        process_name: process_name
-            .rsplit(['\\', '/'])
-            .next()
-            .unwrap_or(&process_name)
-            .to_string(),
-        result: None,
+    // Accept either an executable name/path (e.g. mspaint.exe) or a
+    // Windows display name (e.g. Paint). Packaged Windows apps often use
+    // executable names that differ from their Start Menu display names.
+    let requested_name = process_name
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(&process_name)
+        .trim()
+        .to_lowercase();
+
+    let expected_exe = match requested_name.as_str() {
+        "paint" | "microsoft paint" => "mspaint.exe".to_string(),
+        "notepad" => "notepad.exe".to_string(),
+        "discord" => "discord.exe".to_string(),
+        "google chrome" | "chrome" => "chrome.exe".to_string(),
+        "microsoft edge" | "edge" => "msedge.exe".to_string(),
+        "visual studio code" | "vs code" | "vscode" => "code.exe".to_string(),
+        "calculator" | "windows calculator" => "calculatorapp.exe".to_string(),
+        _ if requested_name.ends_with(".exe") => requested_name,
+        _ => format!("{requested_name}.exe"),
     };
 
-    let enum_result = unsafe {
+    let mut data = SearchData {
+        process_name: expected_exe,
+        titled_window: None,
+        fallback_window: None,
+    };
+
+    unsafe {
         EnumWindows(
             Some(enum_window),
             LPARAM(&mut data as *mut SearchData as isize),
         )
-    };
-
-    if let Err(error) = enum_result {
-        return Err(format!("EnumWindows failed: {error:?}"));
     }
+    .map_err(|error| format!("EnumWindows failed: {error:?}"))?;
 
-    Ok(data.result)
+    Ok(data.titled_window.or(data.fallback_window))
 }
 #[tauri::command]
 fn get_deepwork_window_handle(
@@ -1297,77 +1371,163 @@ fn get_deepwork_window_handle(
 
     Ok(hwnd.0 as isize)
 }
+#[cfg(target_os = "windows")]
 #[tauri::command]
-fn embed_application_window(
+async fn embed_application_window(
     app: tauri::WebviewWindow,
+    process_name: String,
+) -> Result<String, String> {
+    println!("[EMBED DEBUG] Tauri embed command called");
+    let parent_hwnd = app
+        .hwnd()
+        .map_err(|error| error.to_string())?
+        .0 as isize;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        embed_application_window_blocking(parent_hwnd, process_name)
+    })
+    .await
+    .map_err(|error| format!("Embedding task failed: {error}"))?
+}
+#[cfg(target_os = "windows")]
+fn embed_application_window_blocking(
+    parent_hwnd: isize,
     process_name: String,
 ) -> Result<String, String> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetParent, GetWindowLongPtrW, SetParent, SetWindowLongPtrW,
-        SetWindowPos, GWL_STYLE, WS_CHILD, WS_POPUP,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
+        GetParent, GetWindowLongPtrW, GetWindowRect, IsWindow,
+        SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+        GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
+        SW_HIDE, SW_SHOW, WS_CHILD, WS_POPUP,
     };
 
-    let child_hwnd = find_application_window(process_name)?
-        .ok_or_else(|| "Application window not found".to_string())?;
+    let key = process_name.rsplit(['\\', '/']).next().unwrap_or(&process_name).to_lowercase();
+    let child_hwnd = {
+        let mut found = None;
+        let mut last_error = None;
+        for attempt in 1..=30 {
+            match find_application_window(process_name.clone()) {
+                Ok(Some(hwnd)) => { found = Some(hwnd); break; }
+                Ok(None) => {}
+                Err(error) => last_error = Some(error),
+            }
+            if attempt < 30 { std::thread::sleep(std::time::Duration::from_millis(400)); }
+        }
+        found.ok_or_else(|| format!(
+            "Application window not found for '{}'.{}",
+            process_name,
+            last_error.map(|e| format!(" Last search error: {e}")).unwrap_or_default()
+        ))?
+    };
 
     let child = HWND(child_hwnd as *mut std::ffi::c_void);
+    let parent = HWND(parent_hwnd as *mut std::ffi::c_void);
+    let mut state = embedded_windows().lock().map_err(|e| e.to_string())?;
 
-    let parent_hwnd = app
-        .hwnd()
-        .map_err(|error| error.to_string())?;
-
-    let mut state = EMBEDDED_WINDOW
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .map_err(|error| error.to_string())?;
-
-    if state.is_some() {
-        return Err("An application window is already embedded".to_string());
+    if !unsafe { IsWindow(Some(child)).as_bool() } || !unsafe { IsWindow(Some(parent)).as_bool() } {
+        return Err("The application or Deepwork window no longer exists".into());
     }
 
+    if state.windows.contains_key(&key) {
+        for (existing_key, embedded) in &state.windows {
+            let hwnd = HWND(embedded.hwnd as *mut std::ffi::c_void);
+            unsafe { let _ = ShowWindow(hwnd, if existing_key == &key { SW_SHOW } else { SW_HIDE }); }
+        }
+        state.active_application = Some(key);
+        return Ok("Application window activated".into());
+    }
+
+    let (original_parent, original_style, original_rect) = unsafe {
+        let old_parent = GetParent(child).map(|h| h.0 as isize).unwrap_or(0);
+        let style = GetWindowLongPtrW(child, GWL_STYLE);
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        GetWindowRect(child, &mut rect).map_err(|e| format!("Could not read original application bounds: {e}"))?;
+        (old_parent, style, rect)
+    };
+
     unsafe {
-        let original_parent = match GetParent(child) {
-    Ok(parent) => parent.0 as isize,
-    Err(_) => 0,
-};
-        let original_style = GetWindowLongPtrW(child, GWL_STYLE);
-
-        let new_style =
-            (original_style & !(WS_POPUP.0 as isize))
-                | (WS_CHILD.0 as isize);
-
-        SetWindowLongPtrW(child, GWL_STYLE, new_style);
-
-        if let Err(error) = SetParent(child, Some(parent_hwnd)) {
+        let child_style = (original_style & !(WS_POPUP.0 as isize)) | (WS_CHILD.0 as isize);
+        SetWindowLongPtrW(child, GWL_STYLE, child_style);
+        if let Err(error) = SetParent(child, Some(parent)) {
             SetWindowLongPtrW(child, GWL_STYLE, original_style);
             return Err(format!("Failed to attach application window: {error}"));
         }
-
-        if let Err(error) = SetWindowPos(
-            child,
-            None,
-            0,
-            0,
-            800,
-            600,
-            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER,
-        ) {
-            let _ = SetParent(child, Some(HWND(original_parent as *mut std::ffi::c_void)));
+        // Keep native child ordering unchanged. React supplies the final
+        // workspace-relative bounds immediately after this command returns.
+        if let Err(error) = SetWindowPos(child, None, 0, 0, 1, 1,
+            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER) {
+            let old = if original_parent == 0 { None } else { Some(HWND(original_parent as *mut std::ffi::c_void)) };
+            let _ = SetParent(child, old);
             SetWindowLongPtrW(child, GWL_STYLE, original_style);
-            return Err(format!("Failed to position application window: {error}"));
+            return Err(format!("Failed to initialize embedded window: {error}"));
         }
-
-        *state = Some(EmbeddedWindowState {
-            hwnd: child_hwnd,
-            original_parent,
-            original_style,
-        });
+        let _ = ShowWindow(child, SW_SHOW);
     }
 
-    Ok("Application window attached to Deepwork".to_string())
+    for (existing_key, embedded) in &state.windows {
+        if existing_key != &key {
+            let hwnd = HWND(embedded.hwnd as *mut std::ffi::c_void);
+            unsafe { let _ = ShowWindow(hwnd, SW_HIDE); }
+        }
+    }
+
+    state.windows.insert(key.clone(), EmbeddedWindowState {
+        hwnd: child_hwnd, original_parent, original_style, original_rect,
+    });
+    state.active_application = Some(key);
+    Ok(format!("Embedded {process_name}"))
 }
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn switch_embedded_application(
+    process_name: String,
+) -> Result<(), String> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsWindow, ShowWindow, SW_HIDE, SW_SHOW,
+    };
+
+    let key = process_name
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(&process_name)
+        .to_lowercase();
+
+    let mut state = embedded_windows()
+        .lock()
+        .map_err(|error| error.to_string())?;
+
+    if !state.windows.contains_key(&key) {
+        return Err(format!(
+            "Application is not embedded: {process_name}"
+        ));
+    }
+
+    for (existing_key, embedded) in &state.windows {
+        let hwnd = HWND(
+            embedded.hwnd as *mut std::ffi::c_void
+        );
+
+        if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
+            continue;
+        }
+
+        unsafe {
+            if existing_key == &key {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+            } else {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    state.active_application = Some(key);
+
+    Ok(())
+}
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn detach_embedded_window() -> Result<String, String> {
     use windows::Win32::Foundation::HWND;
@@ -1375,101 +1535,61 @@ fn detach_embedded_window() -> Result<String, String> {
         IsWindow, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow,
         GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOW,
     };
+    let mut state = embedded_windows().lock().map_err(|e| e.to_string())?;
+    if state.windows.is_empty() { return Ok("No application windows to restore".into()); }
 
-    let mut state = EMBEDDED_WINDOW
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .map_err(|error| error.to_string())?;
-
-    let embedded = state
-        .as_ref()
-        .ok_or_else(|| "No application window is embedded".to_string())?;
-
-    let child = HWND(embedded.hwnd as *mut std::ffi::c_void);
-
-    unsafe {
-        if !IsWindow(Some(child)).as_bool() {
-            return Err(
-                "The embedded application window no longer exists".to_string()
-            );
+    let mut errors = Vec::new();
+    for (name, embedded) in state.windows.iter() {
+        let child = HWND(embedded.hwnd as *mut std::ffi::c_void);
+        unsafe {
+            if !IsWindow(Some(child)).as_bool() { continue; }
+            let original_parent = if embedded.original_parent == 0 { None } else {
+                Some(HWND(embedded.original_parent as *mut std::ffi::c_void))
+            };
+            if let Err(e) = SetParent(child, original_parent) {
+                errors.push(format!("{name}: restore parent failed: {e}"));
+                continue;
+            }
+            SetWindowLongPtrW(child, GWL_STYLE, embedded.original_style);
+            let r = embedded.original_rect;
+            if let Err(e) = SetWindowPos(child, None, r.left, r.top,
+                r.right - r.left, r.bottom - r.top,
+                SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER) {
+                errors.push(format!("{name}: restore bounds failed: {e}"));
+            }
+            let _ = ShowWindow(child, SW_SHOW);
         }
-
-        let original_parent = if embedded.original_parent == 0 {
-            None
-        } else {
-            Some(HWND(
-                embedded.original_parent as *mut std::ffi::c_void
-            ))
-        };
-
-        SetParent(child, original_parent)
-            .map_err(|error| format!("Failed to restore original parent: {error}"))?;
-
-        SetWindowLongPtrW(child, GWL_STYLE, embedded.original_style);
-
-        SetWindowPos(
-            child,
-            None,
-            0,
-            0,
-            800,
-            600,
-            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER,
-        )
-        .map_err(|error| {
-            format!("Window detached, but repositioning failed: {error}")
-        })?;
-
-        let _ = ShowWindow(child, SW_SHOW);
     }
-
-    *state = None;
-
-    Ok("Application window detached and restored".to_string())
+    state.windows.clear();
+    state.active_application = None;
+    if errors.is_empty() { Ok("All application windows restored".into()) }
+    else { Err(errors.join("; ")) }
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn resize_embedded_window(
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
+    x: i32, y: i32, width: i32, height: i32,
 ) -> Result<(), String> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+        IsWindow, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOW,
     };
-
-    if width <= 0 || height <= 0 {
-        return Err("Window width and height must be positive".to_string());
-    }
-
-    let state = EMBEDDED_WINDOW
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .map_err(|error| error.to_string())?;
-
-    let embedded = state
-        .as_ref()
-        .ok_or_else(|| "No application window is embedded".to_string())?;
-
+    if width <= 0 || height <= 0 { return Err("Window width and height must be positive".into()); }
+    let state = embedded_windows().lock().map_err(|e| e.to_string())?;
+    let active_key = state.active_application.as_ref().ok_or("No application window is active")?;
+    let embedded = state.windows.get(active_key).ok_or("The active application window was not found")?;
     let hwnd = HWND(embedded.hwnd as *mut std::ffi::c_void);
-
     unsafe {
-        SetWindowPos(
-            hwnd,
-            None,
-            x,
-            y,
-            width,
-            height,
-            SWP_NOACTIVATE | SWP_NOZORDER,
-        )
-        .map_err(|error| error.to_string())?;
+        if !IsWindow(Some(hwnd)).as_bool() { return Err("The embedded application window no longer exists".into()); }
+        SetWindowPos(hwnd, None, x, y, width, height,
+            SWP_NOACTIVATE | SWP_NOZORDER)
+            .map_err(|e| format!("Failed to resize embedded application: {e}"))?;
+        let _ = ShowWindow(hwnd, SW_SHOW);
     }
-
     Ok(())
 }
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1492,6 +1612,7 @@ pub fn run() {
             find_application_window,
             get_deepwork_window_handle,
             embed_application_window,
+            switch_embedded_application,
             resize_embedded_window,
             detach_embedded_window,
             preview_applocker_rule,
@@ -1506,7 +1627,7 @@ pub fn run() {
             save_history,
             load_history
 
-        ])
+        ])  
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

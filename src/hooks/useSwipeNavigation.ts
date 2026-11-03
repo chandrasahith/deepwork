@@ -1,3 +1,4 @@
+
 import { useEffect } from "react";
 
 export function useSwipeNavigation(
@@ -5,19 +6,16 @@ export function useSwipeNavigation(
   onForward: () => void,
 ) {
   useEffect(() => {
-    let startX = 0;
-    let startY = 0;
     let isTracking = false;
 
     const handleWheel = (event: WheelEvent) => {
       // Track only predominantly horizontal wheel/touchpad movement.
       if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) {
+        isTracking = false;
         return;
       }
 
       if (!isTracking) {
-        startX = event.deltaX;
-        startY = event.deltaY;
         isTracking = true;
       }
 

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import type { TouchEvent, WheelEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -30,14 +29,14 @@ function App() {
     
     const lastAllowedApplicationRef = useRef<string | null>(null);
   const [screen, setScreen] = useState<Screen>("welcome");
-  const [isNavigating, setIsNavigating] = useState(false);
+  const [isNavigating] = useState(false);
   const HISTORY_PAGE_SIZE = 10;
   const [hours, setHours] = useState(0);
 const [minutes, setMinutes] = useState(0);
 const [seconds, setSeconds] = useState(5);
 const [sessionSeconds, setSessionSeconds] = useState(0);
 const [focusedSeconds, setFocusedSeconds] = useState(0);
-const [pausedSeconds, setPausedSeconds] = useState(0);
+const [, setPausedSeconds] = useState(0);
 const [plannedSessionSeconds, setPlannedSessionSeconds] = useState(0);
 const [applications, setApplications] = useState<string[]>([]);
 const [taskText, setTaskText] = useState("");
@@ -52,6 +51,7 @@ const [editingTaskDescription, setEditingTaskDescription] = useState("");
 const [activeApplication, setActiveApplication] = useState<string | null>(null);
 const workspaceContentRef = useRef<HTMLElement | null>(null);
 
+
 useEffect(() => {
   const workspace = workspaceContentRef.current;
 
@@ -60,8 +60,9 @@ useEffect(() => {
   }
 
   let resizeFrame = 0;
+  let disposed = false;
 
-  const resizeEmbeddedWindow = () => {
+  const resizeEmbeddedWindow = async () => {
     const rect = workspace.getBoundingClientRect();
 
     if (rect.width <= 0 || rect.height <= 0) {
@@ -70,28 +71,62 @@ useEffect(() => {
 
     cancelAnimationFrame(resizeFrame);
 
-    resizeFrame = requestAnimationFrame(() => {
-      void invoke("resize_embedded_window", {
-        x: 0,
-        y: 0,
-        width: Math.round(rect.width),
-        height: Math.round(rect.height),
-      }).catch((error) => {
-        console.error("Failed to resize embedded window:", error);
-      });
+    resizeFrame = requestAnimationFrame(async () => {
+      if (disposed) return;
+
+      try {
+        // SetWindowPos expects physical pixels in the parent HWND's client
+        // coordinate space. The workspace rectangle is measured in CSS pixels.
+        const scaleFactor = window.devicePixelRatio || 1;
+
+        await invoke("resize_embedded_window", {
+          x: Math.round(rect.left * scaleFactor),
+          y: Math.round(rect.top * scaleFactor),
+          width: Math.max(1, Math.round(rect.width * scaleFactor)),
+          height: Math.max(1, Math.round(rect.height * scaleFactor)),
+        });
+      } catch (error) {
+        console.error(
+          "Failed to resize embedded application:",
+          error
+        );
+      }
     });
   };
 
-  const observer = new ResizeObserver(resizeEmbeddedWindow);
+  const observer = new ResizeObserver(() => {
+    void resizeEmbeddedWindow();
+  });
 
   observer.observe(workspace);
-  resizeEmbeddedWindow();
+
+  void resizeEmbeddedWindow();
 
   return () => {
+    disposed = true;
     observer.disconnect();
     cancelAnimationFrame(resizeFrame);
   };
 }, [activeApplication]);
+
+
+function getProcessName(application: string): string {
+  const normalized = application.toLowerCase();
+
+  if (normalized.includes("chrome")) {
+    return "chrome.exe";
+  }
+
+  if (
+    normalized.includes("visual studio code") ||
+    normalized.includes("vscode") ||
+    normalized === "code"
+  ) {
+    return "Code.exe";
+  }
+
+  return application;
+}
 
 const [tasks, setTasks] = useState<
   {
@@ -179,8 +214,8 @@ const [isFocusPaused, setIsFocusPaused] = useState(false);
 const [isTimerManuallyPaused, setIsTimerManuallyPaused] = useState(false);
 const [isTimerExpanded, setIsTimerExpanded] = useState(false);
 const [continueWorking, setContinueWorking] = useState(false);
-const [showSessionTaskForm, setShowSessionTaskForm] = useState(false);
-const [focusLockSupport, setFocusLockSupport] = useState<string | null>(null);
+const [, setShowSessionTaskForm] = useState(false);
+const [, setFocusLockSupport] = useState<string | null>(null);
 useEffect(() => {
   const checkFocusLockSupport = async () => {
     try {
@@ -216,36 +251,34 @@ useEffect(() => {
 
   let checking = false;
 
-  const normalizeAppName = (name: string) => {
+  
+const normalizeAppName = (name: string) => {
   const fileName = name.split(/[\\/]/).pop() ?? name;
 
-  return fileName
+  const normalized = fileName
     .replace(/\.exe$/i, "")
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
 
-    const aliases: Record<string, string> = {
-  calculator: "calculator",
-  calculatorapp: "calculator",
+  const aliases: Record<string, string> = {
+    calculator: "calculator",
+    calculatorapp: "calculator",
+    googlechrome: "chrome",
+    chrome: "chrome",
+    microsoftedge: "msedge",
+    msedge: "msedge",
+    edge: "msedge",
+    visualstudiocode: "code",
+    vscode: "code",
+    code: "code",
+    asusmyasus: "myasus",
+    myasus: "myasus",
+  };
 
-  googlechrome: "chrome",
-  chrome: "chrome",
-
-  microsoftedge: "msedge",
-  msedge: "msedge",
-  edge: "msedge",
-
-  visualstudiocode: "code",
-  vscode: "code",
-  code: "code",
-
-  asusmyasus: "myasus",
-  myasus: "myasus",
+  return aliases[normalized] ?? normalized;
 };
 
-    return aliases[normalized] ?? normalized;
-  };
 
   const checkActiveApplication = async () => {
     if (checking) return;
@@ -263,28 +296,7 @@ const [activeTitle = "", activePath = ""] =
   activeApplication.split("|");
 
 // Identify the running app from its executable filename,
-// not from the window title or a partial path match.
-const normalizeAppName = (name: string) => {
-  const fileName = name.split(/[\\/]/).pop() ?? name;
-
-  const normalized = fileName
-    .replace(/\.exe$/i, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "");
-
-  const aliases: Record<string, string> = {
-  calculator: "calculator",
-  calculatorapp: "calculator",
-  googlechrome: "chrome",
-  chrome: "chrome",
-  microsoftedge: "msedge",
-  msedge: "msedge",
-  asusmyasus: "myasus",
-  myasus: "myasus",
-};
-
-  return aliases[normalized] ?? normalized;
-};
+// not from the window 
 
 const activeKey = normalizeAppName(activePath);
 const activeTitleKey = normalizeAppName(activeTitle);
@@ -326,7 +338,13 @@ if (applications.length === 0) {
 console.log("Selected app keys:", applications.map(normalizeAppName));
 console.log("Active app key:", activeKey);
 console.log("Allowed app active:", isAllowed);
-
+console.log(
+  "Selected app keys:",
+  applications.map((app) => ({
+    name: app,
+    key: normalizeAppName(app),
+  }))
+);
 if (isAllowed) {
   disallowedChecksRef.current = 0;
   lastAllowedApplicationRef.current = matchedApplication!;
@@ -335,58 +353,59 @@ if (isAllowed) {
   disallowedChecksRef.current += 1;
   setIsFocusPaused(true);
 
-  // Ignore a single missed detection during a window switch.
+  // Wait for two consecutive disallowed detections.
   if (disallowedChecksRef.current < 2) {
     return;
   }
 
-  // Check again before forcing another app to the front.
+  // Recheck the active application before refocusing.
   const latestActive = await invoke<string>(
     "get_active_application"
   );
 
-const [latestTitle = "", latestPath = ""] =
-  latestActive.split("|");
+  const [latestTitle = "", latestPath = ""] =
+    latestActive.split("|");
 
-const latestTitleKey = normalizeAppName(latestTitle);
-const latestKey = normalizeAppName(latestPath);
+  const latestTitleKey = normalizeAppName(latestTitle);
+  const latestKey = normalizeAppName(latestPath);
 
-const latestMatchedApplication = applications.find((app) => {
-  const selectedKey = normalizeAppName(app);
+  const latestMatchedApplication = applications.find((app) => {
+    const selectedKey = normalizeAppName(app);
 
-  return (
-    selectedKey === latestTitleKey ||
-    selectedKey === latestKey
-  );
-});
+    return (
+      selectedKey === latestTitleKey ||
+      selectedKey === latestKey ||
+      latestTitleKey.includes(selectedKey) ||
+      latestKey.includes(selectedKey)
+    );
+  });
 
-const latestIsAllowed = Boolean(latestMatchedApplication);
-
-  if (latestIsAllowed) {
+  if (latestMatchedApplication) {
     disallowedChecksRef.current = 0;
     lastAllowedApplicationRef.current =
-  latestMatchedApplication ?? null;
-      applications.find(
-        (app) => normalizeAppName(app) === latestKey
-      ) ?? null;
+      latestMatchedApplication;
     setIsFocusPaused(false);
     return;
   }
 
+  // Return to the last selected application.
   const targetApplication =
-  lastAllowedApplicationRef.current ??
-  applications[0] ??
-  null;
+    lastAllowedApplicationRef.current ??
+    applications[0] ??
+    null;
 
-if (targetApplication) {
-  await invoke("focus_application", {
-    appName: targetApplication,
-  });
-} else {
-  console.log(
-    "No applications selected. Focus restrictions remain active, but there is no selected app to refocus."
-  );
-}
+  if (targetApplication) {
+    await invoke("focus_application", {
+      appName: targetApplication,
+    });
+
+    // Allow the next polling cycle to detect the app switch.
+    disallowedChecksRef.current = 0;
+  } else {
+    console.log(
+      "No applications selected. There is no app to refocus."
+    );
+  }
 }
 
 console.log("Active window title:", activeTitle);
@@ -547,7 +566,7 @@ const handleWheelChange = (
 
   change(event.deltaY < 0 ? 1 : -1);
 };
-const [history, setHistory] = useState<Screen[]>([]);
+const [, setHistory] = useState<Screen[]>([]);
 
 const navigateTo = (nextScreen: Screen) => {
   const changeScreen = () => {
@@ -597,7 +616,7 @@ const goBack = () => {
     y: 50,
   });
 
-  const handleMouseMove = (event: React.MouseEvent<main>) => {
+const handleMouseMove = (event: React.MouseEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
 
     setMousePosition({
@@ -982,6 +1001,7 @@ setShowApplicationPicker(true);
 </div>
 <button
   className="applications-start-button"
+  
   onClick={async () => {
   const totalSeconds =
     hours * 3600 +
@@ -992,34 +1012,79 @@ setShowApplicationPicker(true);
     return;
   }
 
-  try {
-    // If applications were selected, open them as the
-    // user's intended workspace.
-    for (const application of applications) {
+  if (applications.length === 0) {
+    window.alert("Please select at least one application.");
+    return;
+  }
+
+  
+try {
+  // Initialize the session before attempting native embedding.
+  setActiveApplication(applications[0]);
+  setSessionSeconds(totalSeconds);
+  setPlannedSessionSeconds(totalSeconds);
+  setFocusedSeconds(0);
+  setPausedSeconds(0);
+  setSessionStartedAt(new Date());
+  setIsFocusPaused(false);
+  setIsTimerManuallyPaused(false);
+  setIsTimerExpanded(false);
+  setContinueWorking(false);
+
+  // Render the workspace first.
+  navigateTo("session");
+
+  // Test embedding only the first selected application.
+  window.setTimeout(async () => {
+    try {
+      const application = applications[0];
+
       await invoke("launch_application", {
         appName: application,
       });
+
+      await new Promise((resolve) =>
+        window.setTimeout(resolve, 1000)
+      );
+
+      await invoke("embed_application_window", {
+        processName: getProcessName(application),
+      });
+      // Give Windows a moment to attach and show the native window.
+await new Promise((resolve) => window.setTimeout(resolve, 150));
+
+const workspace = workspaceContentRef.current;
+
+if (workspace) {
+  const rect = workspace.getBoundingClientRect();
+  const scaleFactor = window.devicePixelRatio || 1;
+
+  await invoke("resize_embedded_window", {
+    x: Math.round(rect.left * scaleFactor),
+    y: Math.round(rect.top * scaleFactor),
+    width: Math.max(1, Math.round(rect.width * scaleFactor)),
+    height: Math.max(1, Math.round(rect.height * scaleFactor)),
+  });
+}
+    } catch (error) {
+      console.error(
+        "Single-application embedding test failed:",
+        error
+      );
+
+      window.alert(
+        `Could not embed the application: ${error}`
+      );
     }
+  }, 300);
+} catch (error) {
+  console.error("Failed to start work session:", error);
+  window.alert(`Could not start the work session: ${error}`);
+}
 
-    setSessionSeconds(totalSeconds);
-    setPlannedSessionSeconds(totalSeconds);
-    setFocusedSeconds(0);
-    setPausedSeconds(0);
-    setSessionStartedAt(new Date());
-    setIsFocusPaused(false);
-    setIsTimerManuallyPaused(false);
-    setIsTimerExpanded(false);
-    setContinueWorking(false);
-
-    navigateTo("session");
-  } catch (error) {
-    console.error("Failed to start work session:", error);
-
-    window.alert(
-      `Could not start the work session: ${error}`
-    );
   }
-}}
+}
+
 >
   Start Session
 </button>
@@ -1036,7 +1101,17 @@ if (screen === "session") {
   const sessionRemainingSeconds = Math.floor(sessionSeconds % 60);
   const formattedTime = `${String(sessionHours).padStart(2, "0")}:${String(sessionMinutes).padStart(2, "0")}:${String(sessionRemainingSeconds).padStart(2, "0")}`;
 
-  const finishSession = () => {
+  const finishSession = async () => {
+    // Detach native application windows before unmounting the workspace.
+    // Otherwise the HWND remains parented to Deepwork and can stay visible
+    // over the home screen after the session ends.
+    try {
+      await invoke<string>("detach_embedded_window");
+    } catch (error) {
+      console.error("Failed to restore embedded application windows:", error);
+      window.alert(`Could not fully restore application windows: ${error}`);
+    }
+
     if (sessionStartedAt) {
       const startedAt = sessionStartedAt;
       const sessionDate = startedAt.toLocaleDateString(undefined, {
@@ -1085,24 +1160,11 @@ if (screen === "session") {
     setContinueWorking(false);
     setShowSessionTaskForm(false);
     setApplications([]);
+    setActiveApplication(null);
     setScreen("home");
   };
 
-  const addSessionTask = () => {
-    if (!draftTaskText.trim()) return;
-    setTasks((current) => [...current, {
-      id: nextTaskId,
-      text: draftTaskText.trim(),
-      description: draftTaskDescription.trim(),
-      date: draftTaskDate,
-      completed: false,
-    }]);
-    setNextTaskId((current) => current + 1);
-    setDraftTaskText("");
-    setDraftTaskDescription("");
-    setDraftTaskDate(null);
-    setShowSessionTaskForm(false);
-  };
+
 
   return (
     <main className={`session-screen screen-transition ${isNavigating ? "navigating" : ""}`}>
@@ -1161,31 +1223,35 @@ if (screen === "session") {
       className={`workspace-app-tab ${
         activeApplication === application ? "active" : ""
       }`}
-      onClick={() => setActiveApplication(application)}
+      onClick={async () => {
+        if (activeApplication === application) return;
+
+        try {
+          await invoke("switch_embedded_application", {
+            processName: getProcessName(application),
+          });
+          setActiveApplication(application);
+        } catch (error) {
+          console.error("Failed to switch embedded application:", error);
+          window.alert(`Could not switch to ${application}: ${error}`);
+        }
+      }}
     >
       {application.split(/[\\/]/).pop()}
     </button>
   ))}
 </nav>
+
 <section
   className="workspace-app-content"
   ref={workspaceContentRef}
->
-  {activeApplication ? (
-    <div className="workspace-app-placeholder">
-      <h2>{activeApplication.split(/[\\/]/).pop()}</h2>
-      <p>
-        The application workspace will appear here once native
-        window embedding is implemented.
-      </p>
-    </div>
-  ) : (
-    <div className="workspace-app-placeholder">
-      <h2>No application selected</h2>
-      <p>Select an application before starting your session.</p>
-    </div>
-  )}
-</section>
+  aria-label={
+    activeApplication
+      ? `${activeApplication} workspace`
+      : "Application workspace"
+  }
+/>
+
 
         
 
@@ -1207,21 +1273,20 @@ if (screen === "session") {
   type="button"
   onClick={async () => {
     try {
-      const message = await invoke<string>(
-        "embed_application_window",
-        { processName: "Discord.exe" }
-      );
+      await invoke("switch_embedded_application", {
+        processName: "Discord.exe",
+      });
 
-      console.log(message);
-      window.alert(message);
+      window.alert("Switched to Discord successfully.");
     } catch (error) {
-      console.error("Discord embedding failed:", error);
-      window.alert(`Discord embedding failed: ${error}`);
+      console.error("Failed to switch application:", error);
+      window.alert(`Could not switch application: ${error}`);
     }
   }}
 >
   Test Discord Embedding
 </button>
+
     </main>
   );
 }
@@ -1421,7 +1486,7 @@ onClick={() => {
       </button>
 
       <button
-        type="button"
+        type="button" 
         disabled={!draftTaskText.trim()}
         onClick={() => {
           setTasks((current) => [

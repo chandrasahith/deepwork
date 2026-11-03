@@ -3113,3 +3113,21 @@ body {
   font-size: 13px;
   line-height: 1.6;
 }
+
+/* Native application host: this box is the exact rectangle occupied by the
+   external Windows child window. Keep controls outside this element. */
+.session-workspace {
+  position: relative;
+  isolation: isolate;
+}
+.workspace-app-content {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-height: 360px;
+  height: clamp(360px, calc(100vh - 250px), 900px);
+  overflow: hidden;
+  border: 1px solid #292b2e;
+  border-radius: 12px;
+  background: #151618;
+}
