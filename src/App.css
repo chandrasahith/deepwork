@@ -17,6 +17,7 @@ body {
 }
 
 .welcome {
+  position: relative;
   width: 100%;
   height: 100%;
   display: flex;
@@ -41,12 +42,27 @@ body {
   font: inherit;
   font-size: 18px;
   font-weight: 300;
+  cursor: pointer;
   transition: opacity 0.2s ease;
 }
 
 .start-work:hover {
   opacity: 0.65;
 }
+.welcome-sync-link {
+  position: absolute;
+  top: 28px;
+  right: 32px;
+  border: 0;
+  padding: 8px 10px;
+  background: transparent;
+  color: #8f9095;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: color .18s ease;
+}
+.welcome-sync-link:hover { color: #eeeeef; }
 .home {
   width: 100%;
   height: 100%;
@@ -3974,4 +3990,121 @@ body {
 @keyframes timer-controls-slide {
   from { opacity: 0; transform: translateX(-8px); }
   to   { opacity: 1; transform: translateX(0); }
+}
+
+/* Clean sign-in page based on the supplied reference. */
+.auth-screen {
+  position: relative;
+  width: 100%;
+  min-height: 100%;
+  overflow-y: auto;
+  background: #171819;
+  color: #f2f2f2;
+  font-family: Arial, Helvetica, sans-serif;
+}
+.auth-brand {
+  padding-top: 32px;
+  text-align: center;
+  color: #e4e4e7;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -.06em;
+}
+.auth-card {
+  width: min(422px, calc(100% - 40px));
+  margin: clamp(56px, 15vh, 128px) auto 48px;
+}
+.auth-card h1 {
+  margin: 0 0 44px;
+  text-align: center;
+  color: #f2f2f2;
+  font-size: clamp(30px, 5vw, 46px);
+  font-weight: 600;
+  letter-spacing: -.055em;
+}
+.auth-subtitle { margin: -28px 0 30px; color: #8f9095; text-align: center; font-size: 14px; }
+.auth-form { display: flex; flex-direction: column; }
+.auth-field { display: flex; flex-direction: column; gap: 7px; margin-bottom: 23px; color: #c8c9cd; font-size: 14px; }
+.auth-field > span:first-child { font-weight: 500; }
+.auth-field input {
+  width: 100%;
+  height: 50px;
+  border: 1px solid #303136;
+  border-radius: 0;
+  outline: none;
+  background: #1d1e20;
+  color: #f2f2f2;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 16px;
+  transition: border-color .15s ease;
+}
+.auth-field input::placeholder { color: #77787e; }
+.auth-field input:focus { border-color: #55565c; }
+.auth-password-wrap { position: relative; display: block; }
+.auth-password-wrap input { padding-right: 48px; }
+.auth-password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: #a4a5aa;
+  cursor: pointer;
+}
+.auth-password-toggle svg { width: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.auth-forgot-link { align-self: flex-start; margin-top: -17px; }
+.auth-text-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: #c8c9cd;
+  font: inherit;
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.auth-text-link:hover { color: #f2f2f2; }
+.auth-submit {
+  width: 190px;
+  height: 52px;
+  align-self: center;
+  margin-top: 44px;
+  border: 1px solid #35363b;
+  border-radius: 999px;
+  background: #242529;
+  color: #eeeeef;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .15s ease, transform .15s ease;
+}
+.auth-submit:hover { background: #2b2c31; border-color: #46474e; transform: translateY(-1px); }
+.auth-divider { height: 1px; margin: 40px 0 42px; background: #303136; }
+.auth-switch-copy { margin: 0; text-align: center; color: #a4a5aa; font-size: 16px; }
+.auth-switch-copy .auth-text-link { font-size: 16px; }
+.auth-feedback { margin: 18px 0 -18px; color: #8f9095; font-size: 12px; line-height: 1.5; text-align: center; }
+.auth-back-button {
+  position: absolute;
+  top: 20px;
+  left: 24px;
+  border: 0;
+  background: transparent;
+  color: #8f9095;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.auth-back-button:hover { color: #f2f2f2; }
+@media (max-width: 520px) {
+  .auth-card { margin-top: 76px; }
+  .auth-card h1 { margin-bottom: 38px; }
+  .auth-divider { margin: 34px 0; }
 }

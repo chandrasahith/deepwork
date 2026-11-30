@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { User } from "@supabase/supabase-js";
 import {
   isPermissionGranted,
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import "./App.css";
+import { isSupabaseConfigured, supabase } from "./lib/supabase";
 
-type Screen = "welcome" | "home" | "work" | "tasks" | "history" | "timer" | "applications" | "session";
+type Screen = "welcome" | "auth" | "home" | "work" | "tasks" | "history" | "timer" | "applications" | "session";
 type Application = {
   name: string;
   path: string;
@@ -30,6 +32,36 @@ function App() {
     
     const lastAllowedApplicationRef = useRef<string | null>(null);
   const [screen, setScreen] = useState<Screen>("welcome");
+  const [authMode, setAuthMode] = useState<"login" | "signup" | "reset" | "newPassword">("login");
+  const [showAuthPassword, setShowAuthPassword] = useState(false);
+  const [authFeedback, setAuthFeedback] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+
+  useEffect(() => {
+    if (!supabase) return;
+    let mounted = true;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      setAuthUser(session?.user ?? null);
+      if (event === "PASSWORD_RECOVERY") {
+        setAuthMode("newPassword");
+        setScreen("auth");
+      }
+    });
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (!mounted) return;
+      if (error) console.error("Could not restore the account session:", error);
+      setAuthUser(data.session?.user ?? null);
+    });
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const accountFirstName = authUser?.user_metadata?.first_name?.trim()
+    || authUser?.email?.split("@")[0]
+    || "";
   const [isNavigating] = useState(false);
   const HISTORY_PAGE_SIZE = 10;
   const [hours, setHours] = useState(0);
@@ -2709,6 +2741,123 @@ if (screen === "history") {
 }
 
 
+if (screen === "auth") {
+  const isSignup = authMode === "signup";
+  const isReset = authMode === "reset";
+  const isNewPassword = authMode === "newPassword";
+
+  return (
+    <main className="auth-screen">
+      <button className="auth-back-button" type="button" onClick={() => {
+        setAuthFeedback("");
+        setScreen("welcome");
+      }}>← Back</button>
+      <div className="auth-brand">deepwork</div>
+      <section className="auth-card" aria-labelledby="auth-title">
+        <h1 id="auth-title">{isReset ? "Reset your password" : isNewPassword ? "Choose a new password" : isSignup ? "Create your account" : "Open Workspace"}</h1>
+        <p className="auth-subtitle">{isReset ? "Enter your email and we’ll send you a reset link." : isNewPassword ? "Choose a new password for your account." : isSignup ? "A little space to focus, wherever you work." : "Sign in to your DeepWork account."}</p>
+        <form className="auth-form" onSubmit={async (event) => {
+          event.preventDefault();
+          setAuthFeedback("");
+          if (!supabase || !isSupabaseConfigured) {
+            setAuthFeedback("Authentication is not configured yet. Add your Supabase project URL and publishable key to .env.local.");
+            return;
+          }
+          const formData = new FormData(event.currentTarget);
+          const email = String(formData.get("email") ?? "").trim();
+          const password = String(formData.get("password") ?? "");
+          setAuthBusy(true);
+          try {
+            if (isSignup) {
+              const firstName = String(formData.get("firstName") ?? "").trim();
+              const { data, error } = await supabase.auth.signUp({
+                email,
+                password,
+                options: {
+                  data: { first_name: firstName },
+                  emailRedirectTo: window.location.origin,
+                },
+              });
+              if (error) throw error;
+              if (data.session && data.user) {
+                setAuthUser(data.user);
+                setAuthFeedback("Account created. Welcome to DeepWork.");
+                setScreen("welcome");
+              } else {
+                setAuthFeedback("Check your email for a confirmation link to finish creating your account.");
+              }
+            } else if (isReset) {
+              const { error } = await supabase.auth.resetPasswordForEmail(email, {
+                redirectTo: window.location.origin,
+              });
+              if (error) throw error;
+              setAuthFeedback("If an account exists for that email, a password reset link is on its way.");
+            } else if (isNewPassword) {
+              const confirmPassword = String(formData.get("confirmPassword") ?? "");
+              if (password !== confirmPassword) {
+                setAuthFeedback("Those passwords do not match.");
+                return;
+              }
+              const { data, error } = await supabase.auth.updateUser({ password });
+              if (error) throw error;
+              setAuthUser(data.user);
+              setAuthMode("login");
+              setAuthFeedback("Password updated. You can sign in with your new password.");
+            } else {
+              const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+              if (error) throw error;
+              setAuthUser(data.user);
+              setAuthFeedback("Signed in. Welcome back.");
+              setScreen("welcome");
+            }
+          } catch (error) {
+            setAuthFeedback(error instanceof Error ? error.message : "Authentication failed. Please try again.");
+          } finally {
+            setAuthBusy(false);
+          }
+        }}>
+          {isSignup && (
+            <label className="auth-field">
+              <span>First name</span>
+              <input name="firstName" autoComplete="given-name" placeholder="Your first name" required />
+            </label>
+          )}
+          {!isNewPassword && <label className="auth-field">
+            <span>Email</span>
+            <input name="email" type="email" autoComplete="email" placeholder="Insert email" required />
+          </label>}
+          {!isReset && (
+            <label className="auth-field">
+              <span>Password</span>
+              <span className="auth-password-wrap">
+                <input name="password" type={showAuthPassword ? "text" : "password"} autoComplete={isSignup || isNewPassword ? "new-password" : "current-password"} placeholder={isNewPassword ? "New password" : "Your password"} minLength={8} required />
+                <button className="auth-password-toggle" type="button" aria-label={showAuthPassword ? "Hide password" : "Show password"} onClick={() => setShowAuthPassword((visible) => !visible)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.6"/></svg>
+                </button>
+              </span>
+            </label>
+          )}
+          {isNewPassword && <label className="auth-field">
+            <span>Confirm password</span>
+            <input name="confirmPassword" type={showAuthPassword ? "text" : "password"} autoComplete="new-password" placeholder="Enter it again" minLength={8} required />
+          </label>}
+          {!isSignup && !isReset && <button className="auth-text-link auth-forgot-link" type="button" onClick={() => { setAuthMode("reset"); setAuthFeedback(""); }}>Forgot password?</button>}
+          <button className="auth-submit" type="submit" disabled={authBusy}>{authBusy ? "Please wait…" : isReset ? "Send reset link" : isNewPassword ? "Update password" : isSignup ? "Create account" : "Login"}</button>
+          {authFeedback && <p className="auth-feedback" role="status">{authFeedback}</p>}
+        </form>
+        <div className="auth-divider" />
+        <p className="auth-switch-copy">
+          {isReset || isNewPassword ? "Remembered your password?" : isSignup ? "Already have an account?" : "New to DeepWork?"}{" "}
+          <button className="auth-text-link" type="button" onClick={() => {
+            setAuthMode(isReset || isNewPassword ? "login" : isSignup ? "login" : "signup");
+            setAuthFeedback("");
+          }}>{isReset ? "Sign in" : isSignup ? "Log in" : "Create an account"}</button>
+        </p>
+      </section>
+    </main>
+  );
+}
+
 return (
   <main
     className={`welcome screen-transition ${
@@ -2724,10 +2873,34 @@ return (
       )`,
     }}
   >
-    <p>welcome user,</p>
+    <p>welcome {accountFirstName || "user"},</p>
 
     <button className="start-work">
       lets get into the work
+    </button>
+    <button
+      className="welcome-sync-link"
+      onClick={async (event) => {
+        event.stopPropagation();
+        if (authUser) {
+          if (!supabase) return;
+          const { error } = await supabase.auth.signOut();
+          if (error) {
+            setAuthFeedback(error.message);
+            setAuthMode("login");
+            navigateTo("auth");
+            return;
+          }
+          setAuthUser(null);
+          setAuthFeedback("");
+          return;
+        }
+        setAuthMode("login");
+        setAuthFeedback("");
+        navigateTo("auth");
+      }}
+    >
+      {authUser ? "Sign out" : "Sign in"}
     </button>
   </main>
 );
