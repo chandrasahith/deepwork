@@ -934,6 +934,8 @@ struct Application {
 }
 #[derive(Serialize, serde::Deserialize)]
 struct SessionHistory {
+    #[serde(default)]
+    sync_id: String,
     session_date: String,
     started_time: String,
     duration: String,

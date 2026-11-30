@@ -9,6 +9,15 @@ import {
 } from "@tauri-apps/plugin-notification";
 import "./App.css";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import {
+  createSyncId,
+  loadCloudWorkspace,
+  readLocalWorkspaceCache,
+  saveLocalWorkspaceCache,
+  saveCloudWorkspace,
+  type SessionHistory,
+  type TaskItem,
+} from "./lib/workspaceSync";
 
 type Screen = "welcome" | "auth" | "home" | "work" | "tasks" | "history" | "timer" | "applications" | "session";
 type Application = {
@@ -16,14 +25,6 @@ type Application = {
   path: string;
   executable: string | null;
 };
-type SessionHistory = {
-  sessionDate: string;
-  startedTime: string;
-  duration: string;
-  focusTime: string;
-  selectedApps: string[];
-};
-
 function App() {
     
     const warningSentRef = useRef(false);
@@ -37,6 +38,14 @@ function App() {
   const [authFeedback, setAuthFeedback] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const authUserIdRef = useRef(authUser?.id);
+  authUserIdRef.current = authUser?.id;
+  const [workspaceOwnerId, setWorkspaceOwnerId] = useState<string | null>(() => localStorage.getItem("deepwork.workspaceOwnerId"));
+  const workspaceOwnerIdRef = useRef(workspaceOwnerId);
+  workspaceOwnerIdRef.current = workspaceOwnerId;
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<"local" | "syncing" | "synced" | "error">("local");
+  const [cloudSyncMessage, setCloudSyncMessage] = useState("");
+  const [cloudDataReadyUserId, setCloudDataReadyUserId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!supabase) return;
@@ -228,20 +237,66 @@ function usesExternalWindow(application: string): boolean {
   return application.toLowerCase().replace(/[^a-z0-9]/g, "").includes("myasus");
 }
 
-const [tasks, setTasks] = useState<
-  {
-    id: number;
-    text: string;
-    description: string;
-    date: Date | null;
-    completed: boolean;
-  }[]
->([]);
+const [tasks, setTasks] = useState<TaskItem[]>(() => {
+  try {
+    const stored = JSON.parse(localStorage.getItem("deepwork.tasks") ?? "[]") as Partial<TaskItem>[];
+    return stored.map((task, index) => {
+      const parsedDate = typeof task.date === "string" ? new Date(task.date) : null;
+      return {
+        id: typeof task.id === "number" ? task.id : index + 1,
+        syncId: typeof task.syncId === "string" && task.syncId ? task.syncId : createSyncId(),
+        text: typeof task.text === "string" ? task.text : "",
+        description: typeof task.description === "string" ? task.description : "",
+        date: parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate : null,
+        completed: task.completed === true,
+        updatedAt: typeof task.updatedAt === "string" ? task.updatedAt : "1970-01-01T00:00:00.000Z",
+      };
+    }).filter((task) => task.text.trim().length > 0);
+  } catch {
+    return [];
+  }
+});
+const [deletedTaskSyncIds, setDeletedTaskSyncIds] = useState<string[]>(() => {
+  try {
+    const stored = JSON.parse(localStorage.getItem("deepwork.deletedTaskSyncIds") ?? "[]");
+    return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
+  } catch { return []; }
+});
+const deletedTaskSyncIdsRef = useRef(deletedTaskSyncIds);
+deletedTaskSyncIdsRef.current = deletedTaskSyncIds;
+useEffect(() => {
+  try { localStorage.setItem("deepwork.deletedTaskSyncIds", JSON.stringify(deletedTaskSyncIds)); }
+  catch (error) { console.error("Could not save local task deletion records:", error); }
+}, [deletedTaskSyncIds]);
+const tasksRef = useRef(tasks);
+tasksRef.current = tasks;
+const updateTasks = (updater: (current: TaskItem[]) => TaskItem[]) => {
+  setTasks((current) => {
+    const previousBySyncId = new Map(current.map((task) => [task.syncId, task]));
+    const now = new Date().toISOString();
+    return updater(current).map((task) => {
+      const previous = previousBySyncId.get(task.syncId);
+      const changed = !previous
+        || previous.text !== task.text
+        || previous.description !== task.description
+        || previous.date?.getTime() !== task.date?.getTime()
+        || previous.completed !== task.completed;
+      return changed ? { ...task, updatedAt: now } : task;
+    });
+  });
+};
+useEffect(() => {
+  try {
+    localStorage.setItem("deepwork.tasks", JSON.stringify(tasks));
+  } catch (error) {
+    console.error("Could not save local tasks:", error);
+  }
+}, [tasks]);
 
 const [openTaskMenuId, setOpenTaskMenuId] = useState<number | null>(null);
 const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
 const [editingTaskText, setEditingTaskText] = useState("");
-const [nextTaskId, setNextTaskId] = useState(1);
+const [nextTaskId, setNextTaskId] = useState(() => Math.max(0, ...tasks.map((task) => task.id)) + 1);
 const [taskSort, setTaskSort] = useState("dueSoonest");
 const [showTaskDatePicker, setShowTaskDatePicker] = useState(false);
 const [activeTaskId, setActiveTaskId] = useState<number | null>(null);
@@ -280,10 +335,26 @@ const selectCalendarMonthYear = () => {
   setShowMonthYearWheels(false);
 };
 const [reworkSession, setReworkSession] =useState<SessionHistory | null>(null);
+const [sessionHistory, setSessionHistory] = useState<SessionHistory[]>([]);
+const sessionHistoryRef = useRef(sessionHistory);
+sessionHistoryRef.current = sessionHistory;
+const [localHistoryReady, setLocalHistoryReady] = useState(false);
 useEffect(() => {
+  if (!localHistoryReady || !workspaceOwnerId) return;
+  localStorage.setItem("deepwork.workspaceOwnerId", workspaceOwnerId);
+  saveLocalWorkspaceCache(workspaceOwnerId, {
+    tasks,
+    sessionHistory,
+    deletedTaskIds: deletedTaskSyncIds,
+  });
+}, [workspaceOwnerId, localHistoryReady, tasks, sessionHistory, deletedTaskSyncIds]);
+useEffect(() => {
+  let cancelled = false;
   const loadHistory = async () => {
+    let history: SessionHistory[] = [];
     try {
       const savedHistory = await invoke<{
+  sync_id?: string;
   session_date: string;
   started_time: string;
   duration: string;
@@ -291,24 +362,141 @@ useEffect(() => {
   selected_apps: string[];
 }[]>("load_history");
 
-      setSessionHistory(
-  savedHistory.map((session) => ({
-    sessionDate: session.session_date,
-    startedTime: session.started_time,
-    duration: session.duration,
-    focusTime: session.focus_time,
-    selectedApps: session.selected_apps,
-  }))
-);
+      history = savedHistory.map((session) => ({
+        syncId: session.sync_id || createSyncId(),
+        sessionDate: session.session_date,
+        startedTime: session.started_time,
+        duration: session.duration,
+        focusTime: session.focus_time,
+        selectedApps: session.selected_apps,
+      }));
     } catch (error) {
-      console.error("Failed to load history:", error);
+      try {
+        const stored = JSON.parse(localStorage.getItem("deepwork.sessionHistory") ?? "[]") as Partial<SessionHistory>[];
+        history = stored.map((session) => ({
+          syncId: typeof session.syncId === "string" && session.syncId ? session.syncId : createSyncId(),
+          sessionDate: typeof session.sessionDate === "string" ? session.sessionDate : "",
+          startedTime: typeof session.startedTime === "string" ? session.startedTime : "",
+          duration: typeof session.duration === "string" ? session.duration : "",
+          focusTime: typeof session.focusTime === "string" ? session.focusTime : "",
+          selectedApps: Array.isArray(session.selectedApps) ? session.selectedApps.filter((app): app is string => typeof app === "string") : [],
+        }));
+      } catch (storageError) {
+        console.error("Failed to load local session history:", error, storageError);
+      }
+    }
+    if (!cancelled) {
+      setSessionHistory(history);
+      setLocalHistoryReady(true);
     }
   };
 
-  loadHistory();
+  void loadHistory();
+  return () => { cancelled = true; };
 }, []);
-const [sessionHistory, setSessionHistory] = useState<SessionHistory[]>([]);
 const [historyPage, setHistoryPage] = useState(1);
+useEffect(() => {
+  if (!localHistoryReady) return;
+  try {
+    localStorage.setItem("deepwork.sessionHistory", JSON.stringify(sessionHistory));
+  } catch (error) {
+    console.error("Could not save local session history:", error);
+  }
+  invoke("save_history", {
+    history: sessionHistory.map((session) => ({
+      sync_id: session.syncId,
+      session_date: session.sessionDate,
+      started_time: session.startedTime,
+      duration: session.duration,
+      focus_time: session.focusTime,
+      selected_apps: session.selectedApps,
+    })),
+  }).catch(() => {
+    // Browser builds use localStorage; the native file store is available in Tauri.
+  });
+}, [sessionHistory, localHistoryReady]);
+
+useEffect(() => {
+  const userId = authUser?.id;
+  if (!userId || !supabase) {
+    setCloudDataReadyUserId(null);
+    setCloudSyncStatus("local");
+    setCloudSyncMessage("");
+    return;
+  }
+  if (!localHistoryReady) return;
+
+  let active = true;
+  setCloudDataReadyUserId(null);
+  setCloudSyncStatus("syncing");
+  setCloudSyncMessage("");
+  let localTasks = tasksRef.current;
+  let localSessions = sessionHistoryRef.current;
+  let localDeletedIds = deletedTaskSyncIdsRef.current;
+  const currentOwnerId = workspaceOwnerIdRef.current;
+  if (currentOwnerId && currentOwnerId !== userId) {
+    saveLocalWorkspaceCache(currentOwnerId, {
+      tasks: localTasks,
+      sessionHistory: localSessions,
+      deletedTaskIds: localDeletedIds,
+    });
+    const targetCache = readLocalWorkspaceCache(userId);
+    localTasks = targetCache.tasks;
+    localSessions = targetCache.sessionHistory;
+    localDeletedIds = targetCache.deletedTaskIds;
+    setTasks(localTasks);
+    setSessionHistory(localSessions);
+    setDeletedTaskSyncIds(localDeletedIds);
+    setNextTaskId(Math.max(0, ...localTasks.map((task) => task.id)) + 1);
+    setWorkspaceOwnerId(userId);
+    workspaceOwnerIdRef.current = userId;
+    try { localStorage.setItem("deepwork.workspaceOwnerId", userId); } catch {}
+  }
+  void loadCloudWorkspace(userId, localTasks, localSessions, localDeletedIds).then((workspace) => {
+    if (!active) return;
+    setTasks(workspace.tasks);
+    setSessionHistory(workspace.sessionHistory);
+    setDeletedTaskSyncIds(workspace.deletedTaskIds);
+    setNextTaskId(Math.max(0, ...workspace.tasks.map((task) => task.id)) + 1);
+    setWorkspaceOwnerId(userId);
+    workspaceOwnerIdRef.current = userId;
+    try { localStorage.setItem("deepwork.workspaceOwnerId", userId); } catch {}
+    setCloudDataReadyUserId(userId);
+  }).catch((error) => {
+    if (!active) return;
+    console.error("Could not load account workspace data:", error);
+    setCloudSyncStatus("error");
+    const message = typeof error === "object" && error !== null && "message" in error
+      ? String((error as { message: unknown }).message)
+      : String(error);
+    setCloudSyncMessage(/user_workspace_data|PGRST205|42P01/i.test(message)
+      ? "Run the workspace-data SQL migration in Supabase. Your tasks and history remain on this device."
+      : "Could not connect to cloud data. Your tasks and history remain on this device.");
+  });
+  return () => { active = false; };
+}, [authUser?.id, localHistoryReady]);
+
+useEffect(() => {
+  const userId = authUser?.id;
+  if (!userId || !supabase || cloudDataReadyUserId !== userId) return;
+  const timeout = window.setTimeout(() => {
+    setCloudSyncStatus("syncing");
+    void saveCloudWorkspace(userId, tasks, sessionHistory, deletedTaskSyncIds).then((workspace) => {
+      if (authUserIdRef.current !== userId) return;
+      setTasks((current) => JSON.stringify(current) === JSON.stringify(workspace.tasks) ? current : workspace.tasks);
+      setSessionHistory((current) => JSON.stringify(current) === JSON.stringify(workspace.sessionHistory) ? current : workspace.sessionHistory);
+      setDeletedTaskSyncIds((current) => JSON.stringify(current) === JSON.stringify(workspace.deletedTaskIds) ? current : workspace.deletedTaskIds);
+      setCloudSyncStatus("synced");
+      setCloudSyncMessage("");
+    }).catch((error) => {
+      if (authUserIdRef.current !== userId) return;
+      console.error("Could not sync account workspace data:", error);
+      setCloudSyncStatus("error");
+      setCloudSyncMessage("Cloud sync failed. Your data is still saved on this device.");
+    });
+  }, 500);
+  return () => window.clearTimeout(timeout);
+}, [authUser?.id, cloudDataReadyUserId, tasks, sessionHistory, deletedTaskSyncIds]);
 const [sessionStartedAt, setSessionStartedAt] = useState<Date | null>(null);
 const [isFocusPaused, setIsFocusPaused] = useState(false);
 const [isTimerManuallyPaused, setIsTimerManuallyPaused] = useState(false);
@@ -1510,25 +1698,14 @@ if (screen === "session") {
         ? `${focusHours}h ${focusMinutes}m`
         : focusMinutes > 0 ? `${focusMinutes}m ${focusSecondsRemaining}s` : `${focusSecondsRemaining}s`;
       const newSession: SessionHistory = {
+        syncId: createSyncId(),
         sessionDate,
         startedTime,
         duration,
         focusTime,
         selectedApps: [...applications],
       };
-      setSessionHistory((current) => {
-        const updatedHistory = [newSession, ...current];
-        invoke("save_history", {
-          history: updatedHistory.map((session) => ({
-            session_date: session.sessionDate,
-            started_time: session.startedTime,
-            duration: session.duration,
-            focus_time: session.focusTime,
-            selected_apps: session.selectedApps,
-          })),
-        }).catch((error) => console.error("Failed to save history:", error));
-        return updatedHistory;
-      });
+      setSessionHistory((current) => [newSession, ...current]);
     }
     setSessionSeconds(0);
     setFocusedSeconds(0);
@@ -1767,8 +1944,9 @@ if (screen === "session") {
                   return new Date(year, month - 1, day);
                 })()
               : null;
-            setTasks((current) => [...current, {
+            updateTasks((current) => [...current, {
               id: nextTaskId,
+              syncId: createSyncId(),
               text,
               description: sessionTaskDescription.trim(),
               date: dueDate,
@@ -1907,6 +2085,11 @@ if (screen === "session") {
   </span>
 </button>
     </div>
+    {authUser && (
+      <p className={`cloud-sync-indicator ${cloudSyncStatus}`} role="status">
+        {cloudSyncMessage || (cloudSyncStatus === "syncing" ? "Syncing your data…" : cloudSyncStatus === "synced" ? "Synced to your account" : "Using this device" )}
+      </p>
+    )}
   </main>
 );
 }
@@ -2072,10 +2255,11 @@ onClick={() => {
         type="button" 
         disabled={!draftTaskText.trim()}
         onClick={() => {
-          setTasks((current) => [
+          updateTasks((current) => [
             ...current,
             {
               id: nextTaskId,
+              syncId: createSyncId(),
               text: draftTaskText.trim(),
               description: draftTaskDescription.trim(),
               date: draftTaskDate,
@@ -2145,7 +2329,7 @@ tasks
         className={`task-checkbox ${task.completed ? "checked" : ""}`}
         aria-label={task.completed ? "Mark incomplete" : "Mark complete"}
         onClick={() =>
-          setTasks((current) =>
+          updateTasks((current) =>
             current.map((item) =>
               item.id === task.id
                 ? { ...item, completed: !item.completed }
@@ -2237,7 +2421,7 @@ tasks
 
   if (!updatedText) return;
 
-  setTasks((current) =>
+  updateTasks((current) =>
     current.map((item) =>
       item.id === task.id
         ? {
@@ -2316,7 +2500,8 @@ tasks
             type="button"
             className="task-delete-button"
             onClick={() => {
-              setTasks((current) =>
+              setDeletedTaskSyncIds((current) => current.includes(task.syncId) ? current : [...current, task.syncId]);
+              updateTasks((current) =>
                 current.filter((item) => item.id !== task.id)
               );
               setOpenTaskMenuId(null);
@@ -2529,7 +2714,7 @@ onClick={() => {
   if (showTaskForm && activeTaskId === null) {
     setDraftTaskDate(chosenDate);
   } else if (activeTaskId !== null) {
-    setTasks((current) =>
+    updateTasks((current) =>
       current.map((item) =>
         item.id === activeTaskId
           ? {
