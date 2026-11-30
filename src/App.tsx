@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { User } from "@supabase/supabase-js";
 import {
@@ -26,6 +26,7 @@ type Application = {
   executable: string | null;
 };
 function App() {
+    const isDesktopApp = isTauri();
     
     const warningSentRef = useRef(false);
     
@@ -122,6 +123,7 @@ const revealTimerOnlyControls = () => {
 };
 
 const resizeActiveEmbeddedApplication = async (application = activeApplication) => {
+  if (!isDesktopApp) return;
   const workspace = workspaceContentRef.current;
   if (!workspace) return;
 
@@ -143,7 +145,7 @@ const resizeActiveEmbeddedApplication = async (application = activeApplication) 
 useEffect(() => {
   const workspace = workspaceContentRef.current;
 
-  if (!workspace || !activeApplication) {
+  if (!isDesktopApp || !workspace || !activeApplication) {
     return;
   }
 
@@ -358,8 +360,26 @@ useEffect(() => {
   let cancelled = false;
   const loadHistory = async () => {
     let history: SessionHistory[] = [];
-    try {
-      const savedHistory = await invoke<{
+    const readLocalHistory = () => {
+      try {
+        const stored = JSON.parse(localStorage.getItem("deepwork.sessionHistory") ?? "[]") as Partial<SessionHistory>[];
+        return stored.map((session) => ({
+          syncId: typeof session.syncId === "string" && session.syncId ? session.syncId : createSyncId(),
+          sessionDate: typeof session.sessionDate === "string" ? session.sessionDate : "",
+          startedTime: typeof session.startedTime === "string" ? session.startedTime : "",
+          duration: typeof session.duration === "string" ? session.duration : "",
+          focusTime: typeof session.focusTime === "string" ? session.focusTime : "",
+          selectedApps: Array.isArray(session.selectedApps) ? session.selectedApps.filter((app): app is string => typeof app === "string") : [],
+        }));
+      } catch (error) {
+        console.error("Failed to load local session history:", error);
+        return [];
+      }
+    };
+
+    if (isDesktopApp) {
+      try {
+        const savedHistory = await invoke<{
   sync_id?: string;
   session_date: string;
   started_time: string;
@@ -376,20 +396,12 @@ useEffect(() => {
         focusTime: session.focus_time,
         selectedApps: session.selected_apps,
       }));
-    } catch (error) {
-      try {
-        const stored = JSON.parse(localStorage.getItem("deepwork.sessionHistory") ?? "[]") as Partial<SessionHistory>[];
-        history = stored.map((session) => ({
-          syncId: typeof session.syncId === "string" && session.syncId ? session.syncId : createSyncId(),
-          sessionDate: typeof session.sessionDate === "string" ? session.sessionDate : "",
-          startedTime: typeof session.startedTime === "string" ? session.startedTime : "",
-          duration: typeof session.duration === "string" ? session.duration : "",
-          focusTime: typeof session.focusTime === "string" ? session.focusTime : "",
-          selectedApps: Array.isArray(session.selectedApps) ? session.selectedApps.filter((app): app is string => typeof app === "string") : [],
-        }));
-      } catch (storageError) {
-        console.error("Failed to load local session history:", error, storageError);
+      } catch (error) {
+        console.error("Could not load desktop session history; using the local copy:", error);
+        history = readLocalHistory();
       }
+    } else {
+      history = readLocalHistory();
     }
     if (!cancelled) {
       setSessionHistory(history);
@@ -408,7 +420,7 @@ useEffect(() => {
   } catch (error) {
     console.error("Could not save local session history:", error);
   }
-  invoke("save_history", {
+  if (isDesktopApp) void invoke("save_history", {
     history: sessionHistory.map((session) => ({
       sync_id: session.syncId,
       session_date: session.sessionDate,
@@ -417,9 +429,7 @@ useEffect(() => {
       focus_time: session.focusTime,
       selected_apps: session.selectedApps,
     })),
-  }).catch(() => {
-    // Browser builds use localStorage; the native file store is available in Tauri.
-  });
+  }).catch((error) => console.error("Could not save desktop session history:", error));
 }, [sessionHistory, localHistoryReady]);
 
 useEffect(() => {
@@ -532,6 +542,7 @@ useEffect(() => {
 }, [sessionSeconds, continueWorking]);
 
 useEffect(() => {
+  if (!isDesktopApp) return;
   const checkFocusLockSupport = async () => {
     try {
       const result = await invoke<string>("check_focus_lock_support");
@@ -608,6 +619,14 @@ const normalizeAppName = (name: string) => {
     checking = true;
 
     try {
+      if (!isDesktopApp) {
+        // Browsers cannot inspect or control other applications. In web mode,
+        // keep the strict timer honest by pausing while this page is unfocused.
+        const pageIsActive = document.visibilityState === "visible" && document.hasFocus();
+        setIsFocusPaused(!pageIsActive);
+        return;
+      }
+
       if (applications.length === 0) {
         disallowedChecksRef.current = 0;
         const foreground = await invoke<string>("get_active_application");
@@ -755,6 +774,12 @@ console.log("Allowed app active:", isAllowed);
 
   checkActiveApplication();
 
+  if (!isDesktopApp) {
+    window.addEventListener("blur", checkActiveApplication);
+    window.addEventListener("focus", checkActiveApplication);
+    document.addEventListener("visibilitychange", checkActiveApplication);
+  }
+
   const interval = window.setInterval(
     checkActiveApplication,
     250
@@ -762,9 +787,15 @@ console.log("Allowed app active:", isAllowed);
 
   return () => {
     window.clearInterval(interval);
+    if (!isDesktopApp) {
+      window.removeEventListener("blur", checkActiveApplication);
+      window.removeEventListener("focus", checkActiveApplication);
+      document.removeEventListener("visibilitychange", checkActiveApplication);
+    }
   };
 }, [screen, applications]);
 useEffect(() => {
+  if (!isDesktopApp) return;
   const shouldNotify =
     screen === "session" &&
     sessionSeconds > 0 &&
@@ -868,7 +899,7 @@ useEffect(() => {
   let cancelled = false;
 
   const prepareCompletionDialog = async () => {
-    try {
+    if (isDesktopApp) try {
       await invoke("stop_alt_tab_hook");
       if (applications.length > 0) {
         await invoke("set_embedded_applications_visible", { visible: false });
@@ -893,7 +924,7 @@ useEffect(() => {
 // WebView has keyboard focus. Ctrl+Tab is also supported as a reliable
 // fallback because Windows reserves Alt+Tab for its system task switcher.
 useEffect(() => {
-  if (screen !== "session" || applications.length < 2) return;
+  if (!isDesktopApp || screen !== "session" || applications.length < 2) return;
 
   const handleWorkspaceSwitch = async (event: KeyboardEvent) => {
     const isCtrlTab = event.ctrlKey && event.key === "Tab";
@@ -926,7 +957,7 @@ useEffect(() => {
 
 // Receive global Alt+Tab actions from the Rust low-level keyboard hook.
 useEffect(() => {
-  if (screen !== "session" || applications.length < 2) return;
+  if (!isDesktopApp || screen !== "session" || applications.length < 2) return;
 
   let disposed = false;
   let unlisten: (() => void) | undefined;
@@ -1252,7 +1283,7 @@ if (screen === "timer") {
 }
 if (screen === "applications") {
   if (reworkSession) {
-    setApplications(reworkSession.selectedApps);
+    setApplications(isDesktopApp ? reworkSession.selectedApps : []);
 
     const duration = reworkSession.duration;
 
@@ -1301,7 +1332,9 @@ setSeconds(reworkSeconds);
         <h1>What will you use?</h1>
 
         <p className="description">
-          Choose apps for your workspace, or start a timer on its own.
+          {isDesktopApp
+            ? "Choose apps for your workspace, or start a timer on its own."
+            : "Run a timer here. App workspaces are available in the installed DeepWork desktop app."}
         </p>
 
 <div
@@ -1375,7 +1408,7 @@ setSeconds(reworkSeconds);
     </div>
   </div>
 )}
-  <button
+  {isDesktopApp && <button
     className="add-application"
     onClick={async () => {
       setSearchQuery("");
@@ -1397,9 +1430,9 @@ setShowApplicationPicker(true);
   >
     <span className="add-application-icon">+</span>
     <span>Add an application</span>
-  </button>
+  </button>}
 
-{showApplicationPicker && (
+{isDesktopApp && showApplicationPicker && (
   <div className="app-picker-overlay">
     <div className="app-picker-modal">
       <div className="app-picker-header">
@@ -1490,7 +1523,9 @@ setShowApplicationPicker(true);
 </div>
 <p className="timer-only-note">
   {applications.length === 0
-    ? "Strict timer mode · switching apps pauses and returns you here"
+    ? isDesktopApp
+      ? "Strict timer mode · switching apps pauses and returns you here"
+      : "Timer-only mode · countdown pauses when this page loses focus"
     : `${applications.length} app${applications.length === 1 ? "" : "s"} ready for your workspace`}
 </p>
 <button
@@ -1508,9 +1543,10 @@ setShowApplicationPicker(true);
 
 try {
   // Initialize the session before attempting native embedding.
-  const timerOnly = applications.length === 0;
-  setActiveApplication(timerOnly ? null : applications[0]);
-  lastAllowedApplicationRef.current = timerOnly ? null : applications[0];
+  const selectedApplications = isDesktopApp ? applications : [];
+  const timerOnly = selectedApplications.length === 0;
+  setActiveApplication(timerOnly ? null : selectedApplications[0]);
+  lastAllowedApplicationRef.current = timerOnly ? null : selectedApplications[0];
   setSessionSeconds(totalSeconds);
   setPlannedSessionSeconds(totalSeconds);
   setFocusedSeconds(0);
@@ -1528,15 +1564,17 @@ try {
 
   // Timer-only sessions use strict focus mode without embedding an app.
   if (timerOnly) {
-    try {
-      await invoke("start_alt_tab_hook");
-    } catch (error) {
-      console.error("Could not block app switching in strict timer-only mode:", error);
-    }
-    try {
-      await invoke("focus_deepwork_window");
-    } catch (error) {
-      console.error("Could not focus DeepWork for the timer-only session:", error);
+    if (isDesktopApp) {
+      try {
+        await invoke("start_alt_tab_hook");
+      } catch (error) {
+        console.error("Could not block app switching in strict timer-only mode:", error);
+      }
+      try {
+        await invoke("focus_deepwork_window");
+      } catch (error) {
+        console.error("Could not focus DeepWork for the timer-only session:", error);
+      }
     }
     return;
   }
@@ -1547,7 +1585,7 @@ try {
     const embeddedApplications: string[] = [];
     const failedApplications: string[] = [];
 
-    for (const application of applications) {
+    for (const application of selectedApplications) {
       try {
         const preexistingProcessIds = await invoke<number[]>("launch_application", {
           appName: application,
@@ -1667,18 +1705,22 @@ if (screen === "session") {
       timerOnlyControlsTimeoutRef.current = null;
     }
     setTimerOnlyControlsVisible(false);
-    try { await invoke("set_embedded_window_cutouts", { rects: [] }); } catch {}   
-    try { await invoke("stop_alt_tab_hook"); } catch (error) { console.error("Could not stop Alt+Tab hook:", error); }
+    if (isDesktopApp) {
+      try { await invoke("set_embedded_window_cutouts", { rects: [] }); } catch {}
+      try { await invoke("stop_alt_tab_hook"); } catch (error) { console.error("Could not stop Alt+Tab hook:", error); }
+    }
     setShowAppSwitcher(false);
     appSwitcherOpenRef.current = false;
     // Restore every window to its desktop parent. Rust keeps apps that were
     // already running before this session and closes session-launched apps.
-    try {
-      await invoke<string>("detach_embedded_window");
-    } catch (error) {
-      console.error("Failed to restore embedded application windows:", error);
-      window.alert(`Could not restore selected applications: ${error}`);
-      return;
+    if (isDesktopApp) {
+      try {
+        await invoke<string>("detach_embedded_window");
+      } catch (error) {
+        console.error("Failed to restore embedded application windows:", error);
+        window.alert(`Could not restore selected applications: ${error}`);
+        return;
+      }
     }
 
     if (sessionStartedAt) {
@@ -2031,12 +2073,14 @@ if (screen === "session") {
                 className="session-continue-button"
                 onClick={async () => {
                   try {
-                    await invoke("start_alt_tab_hook");
-                    if (!timerOnly) {
-                      await invoke("set_embedded_applications_visible", { visible: true });
-                      await invoke("focus_embedded_application");
-                    } else {
-                      await invoke("focus_deepwork_window");
+                    if (isDesktopApp) {
+                      await invoke("start_alt_tab_hook");
+                      if (!timerOnly) {
+                        await invoke("set_embedded_applications_visible", { visible: true });
+                        await invoke("focus_embedded_application");
+                      } else {
+                        await invoke("focus_deepwork_window");
+                      }
                     }
                     setCompletionReady(false);
                     setContinueWorking(true);
