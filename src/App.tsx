@@ -19,7 +19,7 @@ import {
   type TaskItem,
 } from "./lib/workspaceSync";
 
-type Screen = "welcome" | "auth" | "home" | "work" | "tasks" | "history" | "timer" | "applications" | "session";
+type Screen = "welcome" | "auth" | "account" | "home" | "work" | "tasks" | "history" | "timer" | "applications" | "session";
 type Application = {
   name: string;
   path: string;
@@ -38,6 +38,8 @@ function App() {
   const [authFeedback, setAuthFeedback] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileFeedback, setProfileFeedback] = useState("");
   const authUserIdRef = useRef(authUser?.id);
   authUserIdRef.current = authUser?.id;
   const [workspaceOwnerId, setWorkspaceOwnerId] = useState<string | null>(() => localStorage.getItem("deepwork.workspaceOwnerId"));
@@ -71,6 +73,10 @@ function App() {
   const accountFirstName = authUser?.user_metadata?.first_name?.trim()
     || authUser?.email?.split("@")[0]
     || "";
+  const [firstNameDraft, setFirstNameDraft] = useState(accountFirstName);
+  useEffect(() => {
+    setFirstNameDraft(accountFirstName);
+  }, [accountFirstName]);
   const [isNavigating] = useState(false);
   const HISTORY_PAGE_SIZE = 10;
   const [hours, setHours] = useState(0);
@@ -2065,6 +2071,11 @@ if (screen === "session") {
     >
       ← Back
     </button>
+    {authUser && (
+      <button className="home-account-button" onClick={() => navigateTo("account")}>
+        {accountFirstName || "Account"}
+      </button>
+    )}
 
     <div className="home">
       <button onClick={() => navigateTo("timer")}>Work</button>
@@ -2926,6 +2937,79 @@ if (screen === "history") {
 }
 
 
+if (screen === "account") {
+  return (
+    <main className="auth-screen account-screen">
+      <button className="auth-back-button" type="button" onClick={goBack}>← Back</button>
+      <div className="auth-brand">deepwork</div>
+      <section className="auth-card account-card" aria-labelledby="account-title">
+        <p className="account-eyebrow">YOUR ACCOUNT</p>
+        <h1 id="account-title">Account</h1>
+        <p className="account-email">{authUser?.email ?? "No signed-in account"}</p>
+        {authUser ? (
+          <>
+            <form className="auth-form account-profile-form" onSubmit={async (event) => {
+              event.preventDefault();
+              const firstName = firstNameDraft.trim();
+              if (!firstName || !supabase) return;
+              setProfileBusy(true);
+              setProfileFeedback("");
+              try {
+                const { data, error } = await supabase.auth.updateUser({ data: { first_name: firstName } });
+                if (error) throw error;
+                setAuthUser(data.user);
+                setProfileFeedback("First name updated.");
+              } catch (error) {
+                setProfileFeedback(error instanceof Error ? error.message : "Could not update your profile.");
+              } finally {
+                setProfileBusy(false);
+              }
+            }}>
+              <label className="auth-field">
+                <span>First name</span>
+                <input
+                  value={firstNameDraft}
+                  onChange={(event) => setFirstNameDraft(event.target.value)}
+                  autoComplete="given-name"
+                  maxLength={60}
+                  required
+                />
+              </label>
+              <button className="auth-submit" type="submit" disabled={profileBusy || !firstNameDraft.trim()}>
+                {profileBusy ? "Saving…" : "Save changes"}
+              </button>
+              {profileFeedback && <p className="auth-feedback" role="status">{profileFeedback}</p>}
+            </form>
+            <div className="account-sync-panel">
+              <span>Workspace sync</span>
+              <strong className={cloudSyncStatus}>
+                {cloudSyncStatus === "syncing" ? "Syncing" : cloudSyncStatus === "synced" ? "Synced" : cloudSyncStatus === "error" ? "Needs setup" : "Local"}
+              </strong>
+              <p>{cloudSyncMessage || (cloudSyncStatus === "synced" ? "Tasks and session history are synced to your account." : "Your account data stays available on this device.")}</p>
+            </div>
+            <button className="account-signout-button" type="button" onClick={async () => {
+              if (!supabase) return;
+              const { error } = await supabase.auth.signOut();
+              if (error) {
+                setProfileFeedback(error.message);
+                return;
+              }
+              setAuthUser(null);
+              setProfileFeedback("");
+              setScreen("welcome");
+            }}>Sign out</button>
+          </>
+        ) : (
+          <button className="auth-submit" type="button" onClick={() => {
+            setAuthMode("login");
+            setScreen("auth");
+          }}>Sign in</button>
+        )}
+      </section>
+    </main>
+  );
+}
+
 if (screen === "auth") {
   const isSignup = authMode === "signup";
   const isReset = authMode === "reset";
@@ -3068,16 +3152,7 @@ return (
       onClick={async (event) => {
         event.stopPropagation();
         if (authUser) {
-          if (!supabase) return;
-          const { error } = await supabase.auth.signOut();
-          if (error) {
-            setAuthFeedback(error.message);
-            setAuthMode("login");
-            navigateTo("auth");
-            return;
-          }
-          setAuthUser(null);
-          setAuthFeedback("");
+          navigateTo("account");
           return;
         }
         setAuthMode("login");
@@ -3085,7 +3160,7 @@ return (
         navigateTo("auth");
       }}
     >
-      {authUser ? "Sign out" : "Sign in"}
+      {authUser ? "Account" : "Sign in"}
     </button>
   </main>
 );

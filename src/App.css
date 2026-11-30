@@ -76,6 +76,52 @@ body {
 .cloud-sync-indicator.error { color: #c68d8d; }
 .cloud-sync-indicator.syncing { color: #a4a5aa; }
 .cloud-sync-indicator.synced { color: #7f9d8a; }
+.home-account-button {
+  position: absolute;
+  top: 26px;
+  right: 32px;
+  z-index: 2;
+  border: 1px solid #303136;
+  border-radius: 999px;
+  padding: 8px 13px;
+  background: #1d1e20;
+  color: #a4a5aa;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.home-account-button:hover { background: #242529; color: #eeeeef; }
+.account-card { margin-top: clamp(42px, 10vh, 88px); }
+.account-eyebrow { margin: 0 0 8px; color: #8f9095; font-size: 10px; letter-spacing: .16em; text-align: center; }
+.account-card h1 { margin-bottom: 10px; }
+.account-email { margin: 0 0 30px; color: #8f9095; font-size: 13px; text-align: center; }
+.account-profile-form .auth-submit { margin-top: 8px; }
+.account-sync-panel {
+  margin-top: 26px;
+  padding: 14px 0;
+  border-top: 1px solid #303136;
+  border-bottom: 1px solid #303136;
+  background: transparent;
+}
+.account-sync-panel > span { color: #8f9095; font-size: 12px; }
+.account-sync-panel strong { float: right; color: #a4a5aa; font-size: 11px; font-weight: 500; }
+.account-sync-panel strong.synced { color: #7f9d8a; }
+.account-sync-panel strong.error { color: #c68d8d; }
+.account-sync-panel p { margin: 8px 0 0; color: #77787e; font-size: 11px; line-height: 1.5; }
+.account-signout-button {
+  display: block;
+  min-width: 130px;
+  height: 42px;
+  margin: 24px auto 0;
+  border: 1px solid #35363b;
+  border-radius: 999px;
+  background: #242529;
+  color: #d8d9dd;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.account-signout-button:hover { background: #2b2c31; border-color: #46474e; }
 .home {
   width: 100%;
   height: 100%;
