@@ -18,26 +18,9 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows,
     GetForegroundWindow,
     GetWindowTextW,
     GetWindowThreadProcessId,
-    IsWindowVisible,
-    SetParent,
-    SetWindowLongPtrW,
-    SetWindowPos,
-    GetWindowLongPtrW,
-    GWL_STYLE,
-    WS_CHILD,
-    WS_POPUP,
-    SWP_FRAMECHANGED,
-    SWP_NOACTIVATE,
-    SWP_NOZORDER,
-    ShowWindow,
-    IsWindow,
-    SW_HIDE,
-    SW_SHOW,
-    SW_MINIMIZE,
 };
 use std::collections::HashMap;
 
@@ -46,11 +29,15 @@ struct EmbeddedWindowState {
     original_parent: isize,
     original_style: isize,
     original_visible: bool,
+    launched_by_deepwork: bool,
+    external_window: bool,
+    original_external_rect: Option<(i32, i32, i32, i32)>,
 }
 
 struct EmbeddedWindows {
     windows: HashMap<String, EmbeddedWindowState>,
     active_application: Option<String>,
+    applications_visible: bool,
 }
 
 static EMBEDDED_WINDOWS: OnceLock<Mutex<EmbeddedWindows>> =
@@ -61,6 +48,7 @@ fn embedded_windows() -> &'static Mutex<EmbeddedWindows> {
         Mutex::new(EmbeddedWindows {
             windows: HashMap::new(),
             active_application: None,
+            applications_visible: true,
         })
     })
 }
@@ -1163,16 +1151,23 @@ fn focus_application(app_name: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn launch_application(app_name: String) -> Result<(), String> {
+fn launch_application(app_name: String) -> Result<Vec<u32>, String> {
     let app_name = app_name.trim().to_string();
 
     if app_name.is_empty() {
         return Err("Application name cannot be empty.".to_string());
     }
 
+    // Keep the pre-session process snapshot so End Session can distinguish
+    // apps already open on the desktop from apps started for this session.
+    let preexisting_process_ids = get_running_applications()?
+        .into_iter()
+        .map(|application| application.process_id)
+        .collect::<Vec<_>>();
+
     // Reuse an existing application window when possible.
     if focus_application(app_name.clone()).is_ok() {
-        return Ok(());
+        return Ok(preexisting_process_ids);
     }
 
     // No existing window could be activated, so try launching the app.
@@ -1219,7 +1214,7 @@ fn launch_application(app_name: String) -> Result<(), String> {
         .spawn()
         .map_err(|error| error.to_string())?;
 
-    Ok(())
+    Ok(preexisting_process_ids)
 }
 #[cfg(target_os = "windows")]
 #[tauri::command]
@@ -1228,7 +1223,7 @@ fn find_application_window(
 ) -> Result<Option<isize>, String> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowTextLengthW, IsWindowVisible,
+        EnumWindows, GetWindowTextLengthW, GetWindowTextW, IsWindowVisible,
         GetWindowThreadProcessId,
     };
     use windows::Win32::System::Threading::{
@@ -1240,8 +1235,9 @@ fn find_application_window(
 
     struct SearchData {
         process_name: String,
-        titled_window: Option<isize>,
-        fallback_window: Option<isize>,
+        prefer_discord_title: bool,
+        best_window: Option<isize>,
+        best_score: i32,
     }
 
     unsafe extern "system" fn enum_window(
@@ -1251,10 +1247,6 @@ fn find_application_window(
         let data = unsafe {
             &mut *(lparam.0 as *mut SearchData)
         };
-
-        if !unsafe { IsWindowVisible(hwnd).as_bool() } {
-            return BOOL(1);
-        }
 
         let mut process_id = 0u32;
 
@@ -1307,19 +1299,54 @@ fn find_application_window(
             return BOOL(1);
         }
 
-        if data.fallback_window.is_none() {
-            data.fallback_window = Some(hwnd.0 as isize);
-        }
-
         let title_length = unsafe {
             GetWindowTextLengthW(hwnd)
         };
 
-        if title_length > 0 {
-            data.titled_window = Some(hwnd.0 as isize);
+        let mut title_buffer = [0u16; 512];
+        let copied_length = if title_length > 0 {
+            unsafe { GetWindowTextW(hwnd, &mut title_buffer) }
+        } else {
+            0
+        };
+        let title = String::from_utf16_lossy(
+            &title_buffer[..copied_length.max(0) as usize],
+        )
+        .to_lowercase();
 
-            // Continue enumeration to prefer the last
-            // matching titled window.
+        // Discord and other Chromium apps create helper windows with their
+        // own process IDs. Never treat those helpers as the app's main UI.
+        if [
+            "discord overlay input trap",
+            "dde server window",
+            "default ime",
+            "msctfime ui",
+        ]
+        .iter()
+        .any(|helper| title.contains(helper))
+        {
+            return BOOL(1);
+        }
+
+        let visible = unsafe { IsWindowVisible(hwnd).as_bool() };
+        if title.is_empty() && !visible {
+            return BOOL(1);
+        }
+
+        // A titled Discord main window can be hidden/minimized after a prior
+        // session. Prefer its branded title over invisible helper windows,
+        // then prefer visible titled windows for other applications.
+        let mut score = if title.is_empty() { 1 } else { 10 };
+        if visible {
+            score += 100;
+        }
+        if data.prefer_discord_title && title.contains("discord") {
+            score += 200;
+        }
+
+        if score > data.best_score {
+            data.best_score = score;
+            data.best_window = Some(hwnd.0 as isize);
         }
 
         BOOL(1)
@@ -1348,9 +1375,10 @@ fn find_application_window(
     };
 
     let mut data = SearchData {
+        prefer_discord_title: expected_exe == "discord.exe",
         process_name: expected_exe,
-        titled_window: None,
-        fallback_window: None,
+        best_window: None,
+        best_score: 0,
     };
 
     unsafe {
@@ -1361,7 +1389,7 @@ fn find_application_window(
     }
     .map_err(|error| format!("EnumWindows failed: {error:?}"))?;
 
-    Ok(data.titled_window.or(data.fallback_window))
+    Ok(data.best_window)
 }
 #[cfg(target_os = "windows")]
 #[tauri::command]
@@ -1482,6 +1510,26 @@ use windows::core::{BOOL, PWSTR};
     Ok(report)
 }
 
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn active_embedded_window_is_valid() -> Result<Option<bool>, String> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+
+    let state = embedded_windows()
+        .lock()
+        .map_err(|error| error.to_string())?;
+    let Some(active_key) = state.active_application.as_ref() else {
+        return Ok(None);
+    };
+    let Some(embedded) = state.windows.get(active_key) else {
+        return Ok(None);
+    };
+
+    let hwnd = HWND(embedded.hwnd as *mut std::ffi::c_void);
+    Ok(Some(unsafe { IsWindow(Some(hwnd)).as_bool() }))
+}
+
 #[tauri::command]
 fn get_deepwork_window_handle(
     window: tauri::WebviewWindow,
@@ -1498,6 +1546,7 @@ fn get_deepwork_window_handle(
 async fn embed_application_window(
     app: tauri::WebviewWindow,
     process_name: String,
+    preexisting_process_ids: Vec<u32>,
 ) -> Result<String, String> {
     println!("[EMBED DEBUG] Tauri embed command called");
     let parent_hwnd = app
@@ -1506,7 +1555,7 @@ async fn embed_application_window(
         .0 as isize;
 
     tauri::async_runtime::spawn_blocking(move || {
-        embed_application_window_blocking(parent_hwnd, process_name)
+        embed_application_window_blocking(parent_hwnd, process_name, preexisting_process_ids)
     })
     .await
     .map_err(|error| format!("Embedding task failed: {error}"))?
@@ -1515,6 +1564,7 @@ async fn embed_application_window(
 fn embed_application_window_blocking(
     parent_hwnd: isize,
     process_name: String,
+    preexisting_process_ids: Vec<u32>,
 ) -> Result<String, String> {
     println!("[EMBED DEBUG] Entered embed_application_window_blocking");
     use windows::Win32::Foundation::HWND;
@@ -1579,6 +1629,11 @@ fn embed_application_window_blocking(
 
     let child = HWND(child_hwnd as *mut std::ffi::c_void);
     let parent = HWND(parent_hwnd as *mut std::ffi::c_void);
+    let mut process_id = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(child, Some(&mut process_id));
+    }
+    let launched_by_deepwork = !preexisting_process_ids.contains(&process_id);
 
     let mut state = embedded_windows()
         .lock()
@@ -1608,7 +1663,10 @@ fn embed_application_window_blocking(
 )
                     .map_err(|error| error.to_string())?;
 
-                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    let _ = ShowWindow(
+                        hwnd,
+                        if state.applications_visible { SW_SHOW } else { SW_HIDE },
+                    );
                 } else {
                     let _ = ShowWindow(hwnd, SW_HIDE);
                 }
@@ -1729,7 +1787,10 @@ if actual_parent != parent {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
 
-        let _ = ShowWindow(child, SW_SHOW);
+        let _ = ShowWindow(
+            child,
+            if state.applications_visible { SW_SHOW } else { SW_HIDE },
+        );
     }
 
     state.windows.insert(
@@ -1739,6 +1800,9 @@ if actual_parent != parent {
             original_parent,
             original_style,
             original_visible,
+            launched_by_deepwork,
+            external_window: false,
+            original_external_rect: None,
         },
     );
 
@@ -1753,12 +1817,81 @@ if actual_parent != parent {
 }
 #[cfg(target_os = "windows")]
 #[tauri::command]
+fn register_external_application_window(
+    process_name: String,
+    preexisting_process_ids: Vec<u32>,
+) -> Result<String, String> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetParent, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindow, IsWindowVisible, ShowWindow,
+        GWL_STYLE, SW_HIDE, SW_SHOW,
+    };
+
+    let key = process_name
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(&process_name)
+        .to_lowercase();
+    let mut found = None;
+    for attempt in 0..20 {
+        if let Some(hwnd) = find_application_window(process_name.clone())? {
+            found = Some(hwnd);
+            break;
+        }
+        if attempt < 19 {
+            thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
+    let hwnd_value = found.ok_or_else(|| format!(
+        "Application window not found after 10 seconds for '{process_name}'."
+    ))?;
+    let hwnd = HWND(hwnd_value as *mut std::ffi::c_void);
+    if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
+        return Err(format!("Application window for '{process_name}' closed during startup"));
+    }
+    let mut process_id = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process_id)); }
+    let (original_parent, original_style, original_visible, original_external_rect) = unsafe {
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        let original_rect = if GetWindowRect(hwnd, &mut rect).is_ok() {
+            Some((rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top))
+        } else {
+            None
+        };
+        (
+            GetParent(hwnd).map(|parent| parent.0 as isize).unwrap_or(0),
+            GetWindowLongPtrW(hwnd, GWL_STYLE),
+            IsWindowVisible(hwnd).as_bool(),
+            original_rect,
+        )
+    };
+    let mut state = embedded_windows().lock().map_err(|error| error.to_string())?;
+    for existing in state.windows.values() {
+        unsafe { let _ = ShowWindow(HWND(existing.hwnd as *mut std::ffi::c_void), SW_HIDE); }
+    }
+    unsafe { let _ = ShowWindow(hwnd, if state.applications_visible { SW_SHOW } else { SW_HIDE }); }
+    state.windows.insert(key.clone(), EmbeddedWindowState {
+        hwnd: hwnd_value,
+        original_parent,
+        original_style,
+        original_visible,
+        launched_by_deepwork: !preexisting_process_ids.contains(&process_id),
+        external_window: true,
+        original_external_rect,
+    });
+    state.active_application = Some(key);
+    Ok(format!("Application window registered without embedding: {process_name}"))
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
 fn switch_embedded_application(
     process_name: String,
 ) -> Result<(), String> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        IsWindow, ShowWindow, SW_HIDE, SW_SHOW,
+        IsWindow, SetWindowPos, ShowWindow, HWND_TOP, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOACTIVATE, SW_HIDE, SW_SHOW,
     };
 
     let key = process_name
@@ -1787,8 +1920,19 @@ fn switch_embedded_application(
         }
 
         unsafe {
-            if existing_key == &key {
+            if existing_key == &key && state.applications_visible {
                 let _ = ShowWindow(hwnd, SW_SHOW);
+                if !embedded.external_window {
+                    SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOP),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    ).map_err(|error| format!("Could not raise selected application: {error}"))?;
+                }
             } else {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
@@ -1799,6 +1943,60 @@ fn switch_embedded_application(
 
     Ok(())
 }
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn focus_deepwork_window(app: tauri::WebviewWindow) -> Result<(), String> {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SetForegroundWindow,
+        SetWindowPos, ShowWindow, HWND_TOP, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE,
+    };
+
+    let target = app.hwnd().map_err(|error| error.to_string())?;
+    unsafe {
+        let current_thread = GetCurrentThreadId();
+        let foreground = GetForegroundWindow();
+        let foreground_thread = if foreground.0.is_null() {
+            0
+        } else {
+            GetWindowThreadProcessId(foreground, None)
+        };
+        let target_thread = GetWindowThreadProcessId(target, None);
+        let mut attached = Vec::new();
+        for thread_id in [foreground_thread, target_thread] {
+            if thread_id != 0
+                && thread_id != current_thread
+                && !attached.contains(&thread_id)
+                && AttachThreadInput(current_thread, thread_id, true).as_bool()
+            {
+                attached.push(thread_id);
+            }
+        }
+
+        let _ = ShowWindow(target, if IsIconic(target).as_bool() { SW_RESTORE } else { SW_SHOW });
+        let _ = SetWindowPos(
+            target,
+            Some(HWND_TOP),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        );
+        let focused = SetForegroundWindow(target).as_bool();
+        for thread_id in attached {
+            let _ = AttachThreadInput(current_thread, thread_id, false);
+        }
+        if focused {
+            Ok(())
+        } else {
+            Err("Windows did not allow DeepWork to take focus".to_string())
+        }
+    }
+}
+
 #[cfg(target_os = "windows")]
 #[tauri::command]
 fn focus_embedded_application(
@@ -1838,20 +2036,33 @@ fn focus_embedded_application(
 
     // Take a snapshot without keeping the global state mutex while calling
     // EnumWindows. The target app may have destroyed/recreated its HWND.
-    let active_key = {
+    let (active_key, applications_visible) = {
         let state = embedded_windows()
             .lock()
             .map_err(|error| error.to_string())?;
-        state.active_application.clone()
-            .ok_or_else(|| "No embedded application is active".to_string())?
+        (
+            state.active_application.clone()
+                .ok_or_else(|| "No embedded application is active".to_string())?,
+            state.applications_visible,
+        )
     };
 
-    let current_hwnd = {
+    if !applications_visible {
+        return Ok(());
+    }
+
+    let (current_hwnd, launched_by_deepwork, original_visible, external_window, original_external_rect) = {
         let state = embedded_windows()
             .lock()
             .map_err(|error| error.to_string())?;
         state.windows.get(&active_key)
-            .map(|entry| entry.hwnd)
+            .map(|entry| (
+                entry.hwnd,
+                entry.launched_by_deepwork,
+                entry.original_visible,
+                entry.external_window,
+                entry.original_external_rect,
+            ))
             .ok_or_else(|| "The active embedded application was not found".to_string())?
     };
 
@@ -1887,7 +2098,23 @@ fn focus_embedded_application(
             (old_parent, GetWindowLongPtrW(child, GWL_STYLE))
         };
 
-        unsafe {
+        if external_window {
+            // A top-level app such as MyASUS may replace its HWND during
+            // startup. Track the replacement without reparenting it.
+            let state = embedded_windows()
+                .lock()
+                .map_err(|error| error.to_string())?;
+            unsafe {
+                for (key, entry) in &state.windows {
+                    let hwnd = if key == &active_key { child } else { HWND(entry.hwnd as *mut std::ffi::c_void) };
+                    if IsWindow(Some(hwnd)).as_bool() {
+                        let show = state.applications_visible && key == &active_key;
+                        let _ = ShowWindow(hwnd, if show { SW_SHOW } else { windows::Win32::UI::WindowsAndMessaging::SW_HIDE });
+                    }
+                }
+            }
+            drop(state);
+        } else { unsafe {
             let embedded_style =
                 (original_style & !(WS_POPUP.0 as isize)) | (WS_CHILD.0 as isize);
             SetWindowLongPtrW(child, GWL_STYLE, embedded_style);
@@ -1925,11 +2152,12 @@ fn focus_embedded_application(
                     HWND(entry.hwnd as *mut std::ffi::c_void)
                 };
                 if IsWindow(Some(hwnd)).as_bool() {
-                    let _ = ShowWindow(hwnd, if key == &active_key { SW_SHOW } else { windows::Win32::UI::WindowsAndMessaging::SW_HIDE });
+                    let should_show = state.applications_visible && key == &active_key;
+                    let _ = ShowWindow(hwnd, if should_show { SW_SHOW } else { windows::Win32::UI::WindowsAndMessaging::SW_HIDE });
                 }
             }
             drop(state);
-        }
+        }}
 
         let mut state = embedded_windows()
             .lock()
@@ -1940,7 +2168,10 @@ fn focus_embedded_application(
                 hwnd: replacement,
                 original_parent,
                 original_style,
-                original_visible: unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(child).as_bool() },
+                original_visible,
+                launched_by_deepwork,
+                external_window,
+                original_external_rect,
             },
         );
         state.active_application = Some(active_key.clone());
@@ -1950,6 +2181,14 @@ fn focus_embedded_application(
     // Verify the refreshed/stored handle one last time before focusing it.
     if !unsafe { IsWindow(Some(child)).as_bool() } {
         return Err(format!("Active HWND for '{}' is still invalid after recovery", active_key));
+    }
+
+    if external_window {
+        unsafe {
+            let _ = ShowWindow(child, SW_SHOW);
+            let _ = SetForegroundWindow(child);
+        }
+        return Ok(());
     }
 
     unsafe {
@@ -1983,6 +2222,16 @@ fn focus_embedded_application(
         }
 
         let _ = ShowWindow(child, SW_SHOW);
+        let _ = SetWindowPos(
+            child,
+            Some(HWND_TOP),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE,
+        );
         let foregrounded = SetForegroundWindow(parent).as_bool();
         eprintln!(
             "[Deepwork FOCUS] Active '{}' HWND={:?}; SetForegroundWindow(parent)={}; attached_threads={}",
@@ -2012,10 +2261,11 @@ fn focus_embedded_application(
 #[cfg(target_os = "windows")]
 #[tauri::command]
 fn detach_embedded_window() -> Result<String, String> {
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        IsWindow, SetParent, SetWindowLongPtrW,
-        ShowWindow, GWL_STYLE, SW_SHOW, SW_HIDE,
+        IsWindow, PostMessageW, SetParent, SetWindowLongPtrW, SetWindowPos,
+        ShowWindow, GWL_STYLE, SW_HIDE, SW_RESTORE, SW_SHOW, WM_CLOSE,
+        SWP_NOACTIVATE, SWP_NOZORDER,
     };
 
     let mut state = embedded_windows()
@@ -2026,7 +2276,9 @@ fn detach_embedded_window() -> Result<String, String> {
         return Ok("No application windows to restore".to_string());
     }
 
-    // Restore every window to its original parent and style.
+    // Restore each app to its desktop parent. Keep pre-existing apps open;
+    // close only windows whose process was absent before this session.
+    let mut close_requested = 0usize;
     for embedded in state.windows.values() {
         let child = HWND(
             embedded.hwnd as *mut std::ffi::c_void
@@ -2046,35 +2298,47 @@ fn detach_embedded_window() -> Result<String, String> {
                 ))
             };
 
-            SetParent(child, original_parent)
-                .map_err(|error| {
-                    format!(
-                        "Failed to restore original parent: {error}"
-                    )
-                })?;
+            if !embedded.external_window {
+                SetParent(child, original_parent)
+                    .map_err(|error| format!("Failed to restore original parent: {error}"))?;
+                SetWindowLongPtrW(child, GWL_STYLE, embedded.original_style);
+            } else if let Some((x, y, width, height)) = embedded.original_external_rect {
+                let _ = SetWindowPos(child, None, x, y, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
+            }
 
-            SetWindowLongPtrW(
-                child,
-                GWL_STYLE,
-                embedded.original_style,
-            );
-
-            // Restore the original window style.
-SetWindowLongPtrW(
-    child,
-    GWL_STYLE,
-    embedded.original_style,
-);
-
-// Keep the application running but minimize its window.
-let _ = ShowWindow(child, SW_MINIMIZE);
+            if embedded.launched_by_deepwork {
+                if let Err(error) = PostMessageW(
+                    Some(child),
+                    WM_CLOSE,
+                    WPARAM(0),
+                    LPARAM(0),
+                ) {
+                    eprintln!(
+                        "[Deepwork] Could not close session-launched app window {:?}: {error}",
+                        child
+                    );
+                    let _ = ShowWindow(child, SW_SHOW);
+                } else {
+                    close_requested += 1;
+                }
+            } else {
+                let command = if embedded.original_visible {
+                    SW_RESTORE
+                } else {
+                    SW_HIDE
+                };
+                let _ = ShowWindow(child, command);
+            }
         }
     }
 
     state.windows.clear();
     state.active_application = None;
+    state.applications_visible = true;
     
-    Ok("All application windows restored".to_string())
+    Ok(format!(
+        "Pre-existing applications restored; close requested for {close_requested} session-launched application(s)"
+    ))
 }
 #[cfg(target_os = "windows")]
 #[tauri::command]
@@ -2108,6 +2372,7 @@ fn close_embedded_applications() -> Result<String, String> {
 
     state.windows.clear();
     state.active_application = None;
+    state.applications_visible = true;
 
     if close_errors.is_empty() {
         Ok("Close requests sent to all selected applications".to_string())
@@ -2124,9 +2389,10 @@ fn set_embedded_applications_visible(visible: bool) -> Result<(), String> {
         IsWindow, ShowWindow, SW_HIDE, SW_SHOW,
     };
 
-    let state = embedded_windows()
+    let mut state = embedded_windows()
         .lock()
         .map_err(|error| error.to_string())?;
+    state.applications_visible = visible;
     let active_key = state.active_application.as_deref();
 
     for (key, embedded) in &state.windows {
@@ -2155,8 +2421,7 @@ fn resize_embedded_window(
 ) -> Result<(), String> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        IsWindow, SetWindowPos, ShowWindow,
-        HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE, SW_SHOW,
+        IsWindow, SetWindowPos, HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE,
     };
 
     if width <= 0 || height <= 0 {
@@ -2209,9 +2474,52 @@ fn resize_embedded_window(
             format!("Failed to resize embedded application: {error}")
         })?;
 
-        let _ = ShowWindow(hwnd, SW_SHOW);
     }
 
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn position_external_application_window(
+    app: tauri::WebviewWindow,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Result<(), String> {
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsWindow, SetWindowPos, HWND_TOP, SWP_NOACTIVATE,
+    };
+
+    if width <= 0 || height <= 0 {
+        return Err("Window width and height must be positive".to_string());
+    }
+    let parent = app.hwnd().map_err(|error| error.to_string())?;
+    let mut origin = POINT { x: 0, y: 0 };
+    unsafe {
+        if !ClientToScreen(parent, &mut origin).as_bool() {
+            return Err("Could not determine the Deepwork window's screen position".to_string());
+        }
+    }
+    let state = embedded_windows().lock().map_err(|error| error.to_string())?;
+    let key = state.active_application.as_deref()
+        .ok_or_else(|| "No active application".to_string())?;
+    let entry = state.windows.get(key)
+        .ok_or_else(|| "Active application window was not found".to_string())?;
+    if !entry.external_window {
+        return Err("Active application is embedded, not an external window".to_string());
+    }
+    let hwnd = HWND(entry.hwnd as *mut std::ffi::c_void);
+    if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
+        return Err("External application window is no longer valid".to_string());
+    }
+    unsafe {
+        SetWindowPos(hwnd, Some(HWND_TOP), origin.x + x, origin.y + y, width, height, SWP_NOACTIVATE)
+            .map_err(|error| format!("Could not position external application: {error}"))?;
+    }
     Ok(())
 }
 #[derive(serde::Deserialize)]
@@ -2302,6 +2610,10 @@ mod alt_tab_switcher {
     const PM_NOREMOVE: u32 = 0x0000;
     const VK_TAB: u32 = 0x09;
     const VK_MENU: u32 = 0x12;
+    const VK_LMENU: u32 = 0xA4;
+    const VK_RMENU: u32 = 0xA5;
+    const VK_LWIN: i32 = 0x5B;
+    const VK_RWIN: i32 = 0x5C;
     const VK_SHIFT: i32 = 0x10;
     const VK_ESCAPE: u32 = 0x1B;
     // KBDLLHOOKSTRUCT.flags bit set when the event was generated while Alt is down.
@@ -2353,6 +2665,8 @@ mod alt_tab_switcher {
     static APP: OnceLock<AppHandle> = OnceLock::new();
     static ACTIVE: AtomicBool = AtomicBool::new(false);
     static SWITCHER_OPEN: AtomicBool = AtomicBool::new(false);
+    static SINGLE_APP_TAB_BLOCKED: AtomicBool = AtomicBool::new(false);
+    static ALT_IS_DOWN: AtomicBool = AtomicBool::new(false);
     static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 
     fn emit(action: &str) {
@@ -2362,11 +2676,20 @@ mod alt_tab_switcher {
     }
 
     unsafe extern "system" fn keyboard_proc(code: i32, w_param: usize, l_param: isize) -> isize {
+        // The hook runs only during a focus session. Keep handling Alt+Tab
+        // while Windows displays its Task Switching window too; that window
+        // is not one of Deepwork's HWNDs, and filtering it out lets the shell
+        // steal focus while the focus monitor repeatedly fights to restore it.
         if code == HC_ACTION && ACTIVE.load(Ordering::Acquire) {
             let key = &*(l_param as *const KbdLlHookStruct);
             let message = w_param as u32;
             let key_down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
             let key_up = message == WM_KEYUP || message == WM_SYSKEYUP;
+            let is_alt_key = matches!(key.vk_code, VK_MENU | VK_LMENU | VK_RMENU);
+
+            if is_alt_key && key_down {
+                ALT_IS_DOWN.store(true, Ordering::Release);
+            }
 
             // Diagnostic: prove that the low-level hook receives Tab and
             // whether Windows marks the event as occurring with Alt held.
@@ -2378,9 +2701,42 @@ mod alt_tab_switcher {
                 );
             }
 
-            // Do not poll GetAsyncKeyState for Alt here. On some Windows event
-            // sequences it is not yet updated when the Tab hook is invoked.
-            if key_down && key.vk_code == VK_TAB && (key.flags & LLKHF_ALTDOWN) != 0 {
+            if key.vk_code == VK_TAB
+                && key_up
+                && SINGLE_APP_TAB_BLOCKED.swap(false, Ordering::AcqRel)
+            {
+                return 1;
+            }
+
+            // Track Alt key transitions as well as LLKHF_ALTDOWN. Some
+            // keyboard sequences report the modifier flag on Tab-up but not
+            // consistently on Tab-down.
+            let alt_is_held = (key.flags & LLKHF_ALTDOWN) != 0
+                || ALT_IS_DOWN.load(Ordering::Acquire)
+                || (key.vk_code == VK_TAB && message == WM_SYSKEYDOWN)
+                || (key.vk_code == VK_TAB
+                    && (GetAsyncKeyState(VK_MENU as i32) < 0
+                        || GetAsyncKeyState(VK_LMENU as i32) < 0
+                        || GetAsyncKeyState(VK_RMENU as i32) < 0));
+            let windows_key_is_held = key.vk_code == VK_TAB
+                && (GetAsyncKeyState(VK_LWIN) < 0 || GetAsyncKeyState(VK_RWIN) < 0);
+            if key_down && key.vk_code == VK_TAB && (alt_is_held || windows_key_is_held) {
+                let embedded_count = embedded_windows()
+                    .lock()
+                    .map(|state| state.windows.len())
+                    .unwrap_or(0);
+                if embedded_count <= 1 {
+                    // With zero or one managed apps there is no workspace
+                    // switcher target, so keep Alt+Tab / Win+Tab in-session.
+                    SINGLE_APP_TAB_BLOCKED.store(true, Ordering::Release);
+                    return 1;
+                }
+
+                // Win+Tab remains Windows Task View in multi-app sessions.
+                if !alt_is_held {
+                    return CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param);
+                }
+
                 if SWITCHER_OPEN.swap(true, Ordering::AcqRel) {
                     let shift_down = GetAsyncKeyState(VK_SHIFT) < 0;
                     emit(if shift_down { "previous" } else { "next" });
@@ -2401,12 +2757,17 @@ mod alt_tab_switcher {
                     emit("cancel");
                     return 1;
                 }
-                if key_up && key.vk_code == VK_MENU {
+                if key_up && is_alt_key {
                     eprintln!("[Deepwork HOOK] Alt release intercepted; committing switcher");
                     SWITCHER_OPEN.store(false, Ordering::Release);
+                    ALT_IS_DOWN.store(false, Ordering::Release);
                     emit("commit");
                     return 1;
                 }
+            }
+
+            if is_alt_key && key_up {
+                ALT_IS_DOWN.store(false, Ordering::Release);
             }
         }
         CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param)
@@ -2420,6 +2781,8 @@ mod alt_tab_switcher {
         }
         let _ = APP.set(app);
         SWITCHER_OPEN.store(false, Ordering::Release);
+        SINGLE_APP_TAB_BLOCKED.store(false, Ordering::Release);
+        ALT_IS_DOWN.store(false, Ordering::Release);
         ACTIVE.store(true, Ordering::Release);
 
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
@@ -2477,6 +2840,8 @@ mod alt_tab_switcher {
     pub fn stop() {
         ACTIVE.store(false, Ordering::Release);
         SWITCHER_OPEN.store(false, Ordering::Release);
+        SINGLE_APP_TAB_BLOCKED.store(false, Ordering::Release);
+        ALT_IS_DOWN.store(false, Ordering::Release);
         let thread_id = HOOK_THREAD_ID.load(Ordering::Acquire);
         if thread_id != 0 {
             unsafe { let _ = PostThreadMessageW(thread_id, WM_QUIT, 0, 0); }
@@ -2523,12 +2888,16 @@ pub fn run() {
             inspect_applocker_policy,
             find_application_window,
             diagnose_application_window,
+            active_embedded_window_is_valid,
             get_deepwork_window_handle,
             embed_application_window,
+            register_external_application_window,
             switch_embedded_application,
+            focus_deepwork_window,
             focus_embedded_application,
             set_embedded_applications_visible,
             resize_embedded_window,
+            position_external_application_window,
             set_embedded_window_cutouts, 
             detach_embedded_window,
             close_embedded_applications,

@@ -2932,20 +2932,6 @@ body {
   padding: 110px 28px 48px;
   background: #101112;
 }
-.session-fullscreen-button {
-  position: fixed;
-  top: 20px;
-  right: 22px;
-  z-index: 30;
-  width: 38px;
-  height: 38px;
-  border: 1px solid #303235;
-  border-radius: 10px;
-  background: #191a1c;
-  color: #ddd;
-  font-size: 23px;
-  cursor: pointer;
-}
 .session-timer-dock {
   position: fixed;
   z-index: 40;
@@ -3207,15 +3193,6 @@ body {
   z-index: 100;
 }
 
-/* Fullscreen button */
-.session-fullscreen-button {
-  position: fixed;
-  top: 5px;
-  right: 12px;
-  z-index: 101;
-}
-
-
 /* Deepwork session desktop shell — compact top bar, native app fills the rest. */
 .session-screen {
   position: fixed;
@@ -3323,11 +3300,6 @@ body {
 }
 .session-timer-controls button:hover { background: #30333b; }
 .session-timer-controls .timer-end-session { color: #ff9a9a; }
-.session-fullscreen-button {
-  position: static; width: 34px; height: 34px; flex: 0 0 34px;
-  border: 1px solid #383b42; border-radius: 8px;
-  background: #222429; color: #e8e9ec; font-size: 19px; cursor: pointer;
-}
 .workspace-end-button {
   min-height: 34px; padding: 0 14px; border: 1px solid #654343;
   border-radius: 8px; background: #352426; color: #ffb2b2;
@@ -3758,22 +3730,133 @@ body {
   gap: 12px;
   flex: 0 0 auto;
 }
-.session-fullscreen-button {
-  position: static !important;
-  width: 42px;
-  height: 42px;
-  flex: 0 0 42px;
-  border: 1px solid #383b42;
-  border-radius: 10px;
-  background: #222429;
-  color: #f0f1f4;
-  font-size: 21px;
-  cursor: pointer;
-}
 @media (max-width: 560px) {
   .session-timer-dock { width: 145px; }
   .session-timer-dock .session-timer-controls { width: 198px; min-width: 198px; }
   .workspace-topbar-actions { gap: 6px; }
+}
+
+/* Timer-only sessions */
+.timer-only-note {
+  width: 340px;
+  margin: 18px 0 -10px;
+  color: #a4a7b0;
+  font-size: 12px;
+  text-align: center;
+}
+.timer-only-start-button {
+  border-color: rgba(143, 165, 255, .42);
+  background: linear-gradient(135deg, #292e43, #252831);
+}
+.timer-only-start-button:hover {
+  border-color: #8fa5ff;
+  background: linear-gradient(135deg, #343b55, #2b2f3a);
+}
+.timer-only-screen {
+  background: #111216;
+}
+.timer-only-toolbar {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px;
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: 15px;
+  background: rgba(27, 29, 36, .96);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .35);
+  backdrop-filter: blur(18px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-50%, -12px);
+  transition: opacity 180ms ease, transform 180ms ease, visibility 180ms;
+}
+.timer-only-toolbar.shown {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
+}
+.timer-only-toolbar-label {
+  padding: 0 11px;
+  color: #a7adbf;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .16em;
+}
+.timer-only-toolbar button {
+  min-height: 36px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: #282b34;
+  color: #eaecf3;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+.timer-only-toolbar button:hover:not(:disabled) { background: #343844; border-color: #444957; }
+.timer-only-toolbar .timer-only-toolbar-add { background: #333b5a; color: #dce2ff; }
+.timer-only-toolbar .timer-only-toolbar-add:hover:not(:disabled) { background: #404a70; border-color: #59658f; }
+.timer-only-toolbar .timer-only-toolbar-end { background: #38272b; color: #f2b8bd; }
+.timer-only-toolbar .timer-only-toolbar-end:hover:not(:disabled) { background: #493036; border-color: #67444b; }
+.timer-only-toolbar button:disabled { opacity: .45; cursor: not-allowed; }
+.timer-only-content {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 34px;
+  padding: 28px 20px;
+  box-sizing: border-box;
+}
+.timer-only-quiet {
+  width: min(100%, 760px);
+  display: grid;
+  justify-items: center;
+  gap: 22px;
+  text-align: center;
+}
+.timer-only-eyebrow {
+  color: #aeb8e7;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .2em;
+}
+.timer-only-time {
+  color: #f5f6fb;
+  font-size: clamp(76px, 13vw, 112px);
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.075em;
+  line-height: 1;
+}
+.timer-only-progress {
+  width: min(64vw, 520px);
+  height: 3px;
+  background: #2a2c34;
+}
+.timer-only-progress span {
+  display: block;
+  height: 100%;
+  background: #9caaff;
+  transition: width 250ms linear;
+}
+@media (max-width: 560px) {
+  .timer-only-note { width: min(340px, 90vw); }
+  .timer-only-toolbar { top: 12px; width: calc(100vw - 20px); justify-content: center; gap: 4px; }
+  .timer-only-toolbar-label { display: none; }
+  .timer-only-toolbar button { min-width: 0; padding: 0 10px; font-size: 11px; }
+  .timer-only-quiet { gap: 18px; }
+  .timer-only-progress { width: min(78vw, 520px); }
 }
 /* ---------- Deepwork timer: redesigned ---------- */
 .workspace-topbar-actions {

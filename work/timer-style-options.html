@@ -1,0 +1,123 @@
+<style>
+#timer-style-options {
+  color-scheme: light dark;
+  color: light-dark(#20232b, #f1f2f7);
+  font: 14px/1.45 Inter, "Segoe UI", system-ui, sans-serif;
+}
+#timer-style-options section[data-variant] {
+  min-height: 500px;
+  overflow: hidden;
+  border-radius: 18px;
+  background: light-dark(#f4f5f8, #111216);
+  color: light-dark(#20232b, #f1f2f7);
+}
+#timer-style-options .timer-window { min-height: 500px; display: flex; flex-direction: column; }
+#timer-style-options .timer-topbar {
+  height: 54px; display: flex; align-items: center; gap: 9px; padding: 0 22px;
+  border-bottom: 1px solid light-dark(#e2e3e9, #282a32);
+  background: light-dark(#fff, #191a20);
+}
+#timer-style-options .brand-mark { color: light-dark(#6378d7, #9caaff); font-size: 19px; }
+#timer-style-options .brand-name { font-weight: 600; letter-spacing: .01em; }
+#timer-style-options .topbar-spacer { flex: 1; }
+#timer-style-options .end-button {
+  padding: 8px 13px; border: 1px solid light-dark(#e6d9dc, #523d43); border-radius: 8px;
+  background: light-dark(#fff8f8, #2a2024); color: light-dark(#9c414d, #efb5bc); font: inherit;
+}
+#timer-style-options .eyebrow { color: light-dark(#717584, #a1a5b4); font-size: 11px; font-weight: 500; letter-spacing: .16em; }
+#timer-style-options .muted { color: light-dark(#777b88, #9296a4); }
+#timer-style-options .timer-actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+#timer-style-options .timer-actions button {
+  min-width: 126px; min-height: 42px; padding: 0 16px; border: 1px solid light-dark(#d8dbe5, #3a3d49);
+  border-radius: 10px; background: light-dark(#fff, #20222a); color: inherit; font: inherit;
+}
+#timer-style-options .timer-actions .primary {
+  border-color: light-dark(#6378d7, #8999ee); background: light-dark(#6378d7, #8999ee);
+  color: #fff;
+}
+
+/* Focus Ring */
+#timer-style-options .ring-main { flex: 1; display: grid; place-items: center; padding: 30px 20px 34px; }
+#timer-style-options .ring-layout { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+#timer-style-options .ring-clock {
+  position: relative; width: 250px; aspect-ratio: 1; display: grid; place-items: center;
+  border-radius: 50%; background: conic-gradient(from -90deg, light-dark(#6378d7, #9caaff) 0 78%, light-dark(#e1e3eb, #2d303b) 78% 100%);
+}
+#timer-style-options .ring-clock::before { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: light-dark(#f4f5f8, #111216); }
+#timer-style-options .ring-clock-copy { position: relative; display: grid; justify-items: center; gap: 9px; }
+#timer-style-options .ring-clock-copy strong { font-size: 49px; font-weight: 400; letter-spacing: -.055em; font-variant-numeric: tabular-nums; line-height: 1; }
+
+/* Flow Bar */
+#timer-style-options .flow-main { flex: 1; display: grid; align-items: center; padding: 50px clamp(28px, 9vw, 105px); }
+#timer-style-options .flow-layout { width: min(100%, 720px); margin: auto; display: grid; gap: 26px; }
+#timer-style-options .flow-title { margin: 0; font-size: 26px; font-weight: 500; }
+#timer-style-options .flow-time { font-size: clamp(62px, 10vw, 92px); font-weight: 400; letter-spacing: -.065em; font-variant-numeric: tabular-nums; line-height: 1; }
+#timer-style-options .flow-track { height: 5px; overflow: hidden; border-radius: 99px; background: light-dark(#e1e3eb, #2d303b); }
+#timer-style-options .flow-track span { display: block; width: 78%; height: 100%; border-radius: inherit; background: light-dark(#6378d7, #9caaff); }
+#timer-style-options .flow-meta { display: flex; justify-content: space-between; gap: 18px; color: light-dark(#777b88, #9296a4); font-size: 12px; }
+#timer-style-options .flow-actions { justify-content: flex-start; }
+
+/* Quiet Center */
+#timer-style-options .quiet-main { flex: 1; display: grid; place-items: center; padding: 36px 20px; }
+#timer-style-options .quiet-layout { width: min(100%, 610px); display: grid; justify-items: center; gap: 25px; text-align: center; }
+#timer-style-options .quiet-time { font-size: clamp(76px, 13vw, 112px); font-weight: 300; letter-spacing: -.075em; font-variant-numeric: tabular-nums; line-height: 1; }
+#timer-style-options .quiet-rule { width: min(100%, 410px); height: 2px; background: light-dark(#e2e4eb, #2a2c34); }
+#timer-style-options .quiet-rule span { display: block; width: 78%; height: 100%; background: light-dark(#6378d7, #9caaff); }
+#timer-style-options .quiet-state { color: light-dark(#777b88, #9296a4); }
+#timer-style-options .quiet-layout .timer-actions { margin-top: 6px; }
+
+@media (max-width: 540px) {
+  #timer-style-options section[data-variant], #timer-style-options .timer-window { min-height: 470px; }
+  #timer-style-options .timer-topbar { padding-inline: 14px; }
+  #timer-style-options .ring-clock { width: 215px; }
+  #timer-style-options .flow-main { padding: 30px 22px; }
+  #timer-style-options .flow-meta { flex-direction: column; gap: 4px; }
+  #timer-style-options .timer-actions button { min-width: 116px; }
+}
+</style>
+
+<div id="timer-style-options" class="viz-carousel" aria-label="Timer-only screen designs">
+  <section data-variant="Focus Ring" aria-label="Focus Ring timer design">
+    <div class="timer-window">
+      <header class="timer-topbar"><span class="brand-mark">◈</span><span class="brand-name">deepwork</span><span class="topbar-spacer"></span><button class="end-button" type="button">End timer</button></header>
+      <main class="ring-main">
+        <div class="ring-layout">
+          <div class="ring-clock" role="img" aria-label="Timer progress, 78 percent remaining">
+            <div class="ring-clock-copy"><span class="eyebrow">FOCUS TIMER</span><strong>24:18</strong><span class="muted">Time remaining</span></div>
+          </div>
+          <div class="timer-actions"><button class="primary" type="button">Pause timer</button><button type="button">End timer</button></div>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <section data-variant="Flow Bar" aria-label="Flow Bar timer design" hidden>
+    <div class="timer-window">
+      <header class="timer-topbar"><span class="brand-mark">◈</span><span class="brand-name">deepwork</span><span class="topbar-spacer"></span><button class="end-button" type="button">End timer</button></header>
+      <main class="flow-main">
+        <div class="flow-layout">
+          <div><span class="eyebrow">TIMER ONLY</span><h1 class="flow-title">Stay with one thing.</h1></div>
+          <div class="flow-time">24:18</div>
+          <div class="flow-track" role="img" aria-label="Timer progress, 78 percent remaining"><span></span></div>
+          <div class="flow-meta"><span>Focus block</span><span>25 minutes total</span></div>
+          <div class="timer-actions flow-actions"><button class="primary" type="button">Pause timer</button><button type="button">End timer</button></div>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <section data-variant="Quiet Center" aria-label="Quiet Center timer design" hidden>
+    <div class="timer-window">
+      <header class="timer-topbar"><span class="brand-mark">◈</span><span class="brand-name">deepwork</span><span class="topbar-spacer"></span><button class="end-button" type="button">End timer</button></header>
+      <main class="quiet-main">
+        <div class="quiet-layout">
+          <span class="eyebrow">FOCUS TIMER</span>
+          <div class="quiet-time">24:18</div>
+          <div class="quiet-rule" role="img" aria-label="Timer progress, 78 percent remaining"><span></span></div>
+          <span class="quiet-state">Timer running · no apps selected</span>
+          <div class="timer-actions"><button class="primary" type="button">Pause timer</button><button type="button">End timer</button></div>
+        </div>
+      </main>
+    </div>
+  </section>
+</div>
