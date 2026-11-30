@@ -3114,20 +3114,781 @@ body {
   line-height: 1.6;
 }
 
-/* Native application host: this box is the exact rectangle occupied by the
-   external Windows child window. Keep controls outside this element. */
+/* ==========================================
+   DEEPWORK - FULLSCREEN APP WORKSPACE
+========================================== */
+
+.session-screen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+/* Remove the large workspace heading */
+.workspace-heading {
+  display: none !important;
+}
+
+/* Workspace occupies the entire webview */
 .session-workspace {
-  position: relative;
-  isolation: isolate;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  display: block;
+  box-sizing: border-box;
+}
+
+/* Browser-style application tabs */
+.workspace-app-tabs {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+
+  height: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 12px;
+
+  display: flex;
+  align-items: center;
+  gap: 5px;
+
+  overflow-x: auto;
+  white-space: nowrap;
+
+  border-bottom: 1px solid #292b2e;
+  background: #151618;
+  box-sizing: border-box;
+  z-index: 20;
+}
+
+/* Application fills everything below tabs */
+.workspace-app-content {
+  position: absolute;
+  top: 44px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+
+  width: auto;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+
+  margin: 0;
+  padding: 0;
+
+  border: none;
+  border-radius: 0;
+  overflow: hidden;
+
+  box-sizing: border-box;
+}
+
+/* Floating timer */
+.session-timer-dock {
+  position: fixed;
+  top: 5px;
+  left: auto;
+  right: 110px;
+  transform: none;
+  z-index: 100;
+}
+
+/* Fullscreen button */
+.session-fullscreen-button {
+  position: fixed;
+  top: 5px;
+  right: 12px;
+  z-index: 101;
+}
+
+
+/* Deepwork session desktop shell — compact top bar, native app fills the rest. */
+.session-screen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  background: #101113;
+  color: #f2f2f2;
+}
+.workspace-topbar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 50;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 0 12px;
+  background: #191b1f;
+  border-bottom: 1px solid #2b2d32;
+}
+.workspace-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  color: #e8e9ec;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+.workspace-brand-mark { color: #8fa5ff; font-size: 17px; }
+.workspace-app-tabs {
+  position: static;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 48px;
+  min-height: 48px;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  border: 0;
+  background: transparent;
+}
+.workspace-app-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 210px;
+  min-width: 84px;
+  padding: 0 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: #aeb1b8;
+  font-size: 12px;
+}
+.workspace-app-tab.active {
+  border: 0;
+  border-bottom: 2px solid #8fa5ff;
+  background: #22252b;
+  color: #fff;
+}
+.workspace-tab-status {
+  width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%;
+  background: #65c995;
+}
+.workspace-topbar-actions {
+  display: flex; align-items: center; gap: 10px; flex: 0 0 auto;
 }
 .workspace-app-content {
+  position: absolute;
+  top: 48px; left: 0; right: 0; bottom: 0;
+  width: auto; height: auto; min-height: 0; max-height: none;
+  margin: 0; padding: 0; border: 0; border-radius: 0;
+  overflow: hidden; background: #151618;
+}
+.session-timer-dock {
+  position: relative; top: auto; left: auto; right: auto;
+  transform: none; width: max-content; max-width: 280px;
+  overflow: visible; border: 1px solid #35383e; border-radius: 10px;
+  background: #222429; box-shadow: none;
+}
+.timer-pill {
+  min-width: 126px; min-height: 34px; padding: 0 12px;
+  border: 0; border-radius: 9px; background: transparent; color: #f4f4f5;
+}
+.session-timer-controls {
+  position: absolute; top: calc(100% + 8px); right: 0;
+  display: flex; flex-direction: column; align-items: stretch; gap: 5px;
+  min-width: 168px; padding: 7px; border: 1px solid #383b42;
+  border-radius: 10px; background: #202228; box-shadow: 0 12px 28px rgba(0,0,0,.35);
+}
+.session-timer-controls button {
+  padding: 9px 10px; border: 0; border-radius: 6px;
+  background: transparent; color: #e6e7eb; text-align: left; font-size: 12px;
+}
+.session-timer-controls button:hover { background: #30333b; }
+.session-timer-controls .timer-end-session { color: #ff9a9a; }
+.session-fullscreen-button {
+  position: static; width: 34px; height: 34px; flex: 0 0 34px;
+  border: 1px solid #383b42; border-radius: 8px;
+  background: #222429; color: #e8e9ec; font-size: 19px; cursor: pointer;
+}
+.workspace-end-button {
+  min-height: 34px; padding: 0 14px; border: 1px solid #654343;
+  border-radius: 8px; background: #352426; color: #ffb2b2;
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.workspace-focus-warning {
+  position: absolute; z-index: 60; top: 60px; left: 14px;
+  display: flex; align-items: center; gap: 10px; margin: 0;
+  box-shadow: 0 8px 24px rgba(0,0,0,.25);
+}
+.session-task-popover {
+  position: absolute; z-index: 80; top: 58px; right: 14px;
+  width: min(340px, calc(100vw - 28px)); padding: 16px;
+  border: 1px solid #383b42; border-radius: 12px;
+  background: #202228; box-shadow: 0 16px 40px rgba(0,0,0,.4);
+}
+.session-task-popover-heading {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 12px; color: #f1f2f5; font-size: 14px;
+}
+.session-task-popover-heading button { border: 0; background: transparent; color: #aeb1b8; font-size: 22px; cursor: pointer; }
+.session-task-popover input {
+  width: 100%; padding: 11px 12px; border: 1px solid #3a3d45;
+  border-radius: 8px; outline: none; background: #15171b; color: #f2f2f2; font: inherit; font-size: 13px;
+}
+.session-task-popover input:focus { border-color: #8298f2; }
+.session-task-popover-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.session-task-popover-actions button {
+  padding: 8px 12px; border: 1px solid #3b3e46; border-radius: 7px;
+  background: #292c33; color: #e9eaf0; font: inherit; font-size: 12px; cursor: pointer;
+}
+.session-task-popover-actions button[type="submit"] { border-color: #8298f2; background: #8298f2; color: #111522; }
+.session-task-popover-actions button:disabled { opacity: .45; cursor: not-allowed; }
+.session-complete-overlay {
+  position: absolute; z-index: 100; inset: 48px 0 0;
+  display: flex; align-items: center; justify-content: center; padding: 24px;
+  background: rgba(7,8,10,.62);
+}
+.session-complete-modal {
+  width: min(420px, 100%); padding: 30px; text-align: center;
+  border: 1px solid #3b3e45; border-radius: 16px; background: #202228;
+  box-shadow: 0 24px 80px rgba(0,0,0,.45);
+}
+.session-complete-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 42px; height: 42px; margin-bottom: 16px; border-radius: 50%;
+  background: #263c32; color: #7ed5a5; font-size: 21px;
+}
+.session-complete-eyebrow { margin: 0 0 8px; color: #9298a5; font-size: 10px; letter-spacing: .14em; }
+.session-complete-modal h2 { margin: 0 0 10px; color: #f5f5f6; font-size: 23px; font-weight: 500; }
+.session-complete-modal > p:last-of-type { margin: 0; color: #aeb1b8; font-size: 13px; line-height: 1.6; }
+.session-complete-actions { justify-content: center; margin-top: 22px; }
+.session-complete-actions button { min-height: 40px; padding: 0 15px; }
+.session-end-primary { border-color: #8298f2; background: #8298f2; color: #101522; }
+.session-continue-button { border-color: #41454e; background: #2b2e35; color: #f0f1f4; }
+@media (max-width: 650px) {
+  .workspace-topbar { gap: 8px; padding: 0 7px; }
+  .workspace-brand { gap: 5px; font-size: 11px; }
+  .workspace-app-tab { min-width: 70px; padding: 0 9px; }
+  .timer-pill { min-width: 104px; padding: 0 8px; }
+  .workspace-topbar-actions { gap: 5px; }
+}
+
+
+/* Floating focus timer: tucked above the top-center edge until approached. */
+.session-timer-dock {
+  position: fixed !important;
+  top: 0 !important;
+  left: 50% !important;
+  right: auto !important;
+  z-index: 1000 !important;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 24px));
+  transform: translate(-50%, -29px) !important;
+  transition: transform 220ms cubic-bezier(.2,.8,.2,1), box-shadow 220ms ease;
+  overflow: visible !important;
+  border: 1px solid rgba(130, 140, 160, .24);
+  border-top: 0;
+  border-radius: 0 0 14px 14px;
+  background: rgba(25, 27, 32, .97);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .24);
+  backdrop-filter: blur(18px);
+}
+.session-timer-dock:hover,
+.session-timer-dock:focus-within,
+.session-timer-dock.expanded {
+  transform: translate(-50%, 0) !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .38);
+}
+.session-timer-dock .timer-pill {
+  min-width: 148px;
+  min-height: 42px;
+  padding: 7px 18px 9px;
+  border-radius: 0 0 12px 12px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: .06em;
+}
+.session-timer-dock.collapsed .timer-pill::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 28px;
+  height: 3px;
+  border-radius: 99px;
+  background: rgba(220, 225, 235, .38);
+  transform: translateX(-50%);
+}
+.session-timer-dock .session-timer-controls {
   position: relative;
+  top: auto;
+  right: auto;
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 10px 10px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.session-timer-dock .session-timer-controls button {
+  min-height: 34px;
+  padding: 8px 11px;
+  border: 1px solid #383b42;
+  border-radius: 8px;
+  text-align: center;
+}
+@media (max-width: 560px) {
+  .session-timer-dock .session-timer-controls { flex-wrap: wrap; }
+}
+
+/* Deepwork-controlled Alt+Tab switcher */
+.deepwork-switcher-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(5, 7, 12, 0.72);
+  backdrop-filter: blur(16px);
+}
+.deepwork-switcher-panel {
+  width: min(520px, 100%);
+  padding: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 20px;
+  background: #11141b;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.48);
+}
+.deepwork-switcher-eyebrow {
+  margin: 0 0 8px;
+  color: #8b91a1;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+.deepwork-switcher-panel h2 {
+  margin: 0 0 22px;
+  color: #f4f5f8;
+  font-size: 21px;
+  font-weight: 600;
+}
+.deepwork-switcher-list { display: grid; gap: 8px; }
+.deepwork-switcher-item {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-height: 58px;
+  padding: 10px 13px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  color: #c9cbd3;
+  background: rgba(255, 255, 255, 0.035);
+}
+.deepwork-switcher-item.selected {
+  border-color: rgba(157, 140, 255, 0.55);
+  color: #fff;
+  background: rgba(137, 117, 255, 0.13);
+}
+.deepwork-switcher-icon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  border-radius: 10px;
+  color: #d9d2ff;
+  background: rgba(157, 140, 255, 0.15);
+  font-size: 11px;
+  font-weight: 700;
+}
+.deepwork-switcher-name { overflow: hidden; flex: 1; text-overflow: ellipsis; white-space: nowrap; }
+.deepwork-switcher-check { color: #b7a9ff; font-size: 17px; }
+.deepwork-switcher-hint {
+  margin: 20px 0 0;
+  color: #858b99;
+  font-size: 11px;
+  text-align: center;
+}
+.deepwork-switcher-hint span { padding: 0 7px; color: #555b68; }
+
+/* Keep the existing timer design visible in the workspace top bar.
+   The timer expands horizontally on hover so native embedded windows
+   cannot cover its controls. */
+.session-timer-dock {
+  position: relative !important;
+  top: auto !important;
+  left: auto !important;
+  right: auto !important;
+  z-index: 120 !important;
+  transform: none !important;
+  width: max-content;
+  max-width: min(430px, calc(100vw - 220px));
+  overflow: visible !important;
+  border: 1px solid rgba(130, 140, 160, .24);
+  border-radius: 12px;
+  background: rgba(25, 27, 32, .97);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .22);
+  backdrop-filter: blur(18px);
+  transition: box-shadow 180ms ease, border-color 180ms ease;
+}
+.session-timer-dock:hover,
+.session-timer-dock:focus-within,
+.session-timer-dock.expanded {
+  transform: none !important;
+  border-color: rgba(150, 160, 180, .38);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .32);
+}
+.session-timer-dock .timer-pill {
+  position: relative;
+  min-width: 148px;
+  min-height: 40px;
+  padding: 7px 16px;
+  border-radius: 11px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+.session-timer-dock.collapsed .timer-pill::after {
+  display: none;
+}
+.session-timer-dock .session-timer-controls {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  min-width: 0;
+  padding: 0 8px 7px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  animation: timer-controls-in 160ms ease-out both;
+}
+.session-timer-dock .session-timer-controls button {
+  min-height: 30px;
+  padding: 6px 9px;
+  border: 1px solid #383b42;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .025);
+  color: #e6e7eb;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.session-timer-dock .session-timer-controls button:hover {
+  background: #30333b;
+}
+.session-timer-dock .session-timer-controls .timer-end-session {
+  color: #ff9a9a;
+}
+@keyframes timer-controls-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (max-width: 760px) {
+  .workspace-topbar { gap: 7px; }
+  .session-timer-dock { max-width: calc(100vw - 190px); }
+  .session-timer-dock .timer-pill { min-width: 112px; padding: 6px 9px; }
+  .session-timer-dock .session-timer-controls { gap: 3px; padding-inline: 5px; }
+  .session-timer-dock .session-timer-controls button { padding-inline: 6px; font-size: 10px; }
+}
+
+/* Session task form mirrors the main Tasks form while staying compact. */
+.session-task-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.session-task-form .session-task-popover-heading {
+  margin-bottom: 4px;
+}
+.session-task-form .session-task-popover-heading p {
+  margin: 4px 0 0;
+  color: #9298a5;
+  font-size: 11px;
+  font-weight: 400;
+}
+.session-task-form > label {
+  margin-top: 3px;
+  color: #b9bdc7;
+  font-size: 11px;
+  font-weight: 500;
+}
+.session-task-form input,
+.session-task-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 11px;
+  border: 1px solid #3a3d45;
+  border-radius: 8px;
+  outline: none;
+  background: #15171b;
+  color: #f2f2f2;
+  font: inherit;
+  font-size: 12px;
+}
+.session-task-form textarea {
+  min-height: 76px;
+  resize: vertical;
+}
+.session-task-form input:focus,
+.session-task-form textarea:focus {
+  border-color: #8298f2;
+}
+.session-task-form input[type="date"] {
+  color-scheme: dark;
+}
+.session-task-form .session-task-popover-actions {
+  margin-top: 6px;
+}
+
+
+/* Deepwork timer — compact top-right pill with vertical dropdown (reference design). */
+.session-timer-dock {
+  position: relative !important;
+  top: auto !important;
+  left: auto !important;
+  right: auto !important;
+  z-index: 120 !important;
+  transform: none !important;
+  width: 159px;
+  max-width: min(159px, calc(100vw - 100px));
+  overflow: visible !important;
+  border: 1px solid #36383f;
+  border-radius: 12px;
+  background: #222429;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.session-timer-dock:hover,
+.session-timer-dock:focus-within,
+.session-timer-dock.expanded {
+  transform: none !important;
+  border-color: #41444c;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .28);
+}
+.session-timer-dock .timer-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 43px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: #f4f4f5;
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: .01em;
+  white-space: nowrap;
+}
+.session-timer-dock.collapsed .timer-pill::after { display: none; }
+.session-timer-dock .session-timer-controls {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: 210px;
+  min-width: 210px;
+  padding: 7px;
+  border: 1px solid #3a3d45;
+  border-radius: 13px;
+  background: #222429;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, .38);
+  animation: timer-controls-in 140ms ease-out both;
+}
+.session-timer-dock .session-timer-controls button {
   display: block;
   width: 100%;
-  min-height: 360px;
-  height: clamp(360px, calc(100vh - 250px), 900px);
-  overflow: hidden;
-  border: 1px solid #292b2e;
-  border-radius: 12px;
-  background: #151618;
+  min-height: 46px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #f0f1f4;
+  font-size: 14px;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.session-timer-dock .session-timer-controls button:hover:not(:disabled) {
+  background: #30333b;
+}
+.session-timer-dock .session-timer-controls button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.session-timer-dock .session-timer-controls .timer-end-session {
+  color: #ff777f;
+}
+.workspace-topbar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex: 0 0 auto;
+}
+.session-fullscreen-button {
+  position: static !important;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border: 1px solid #383b42;
+  border-radius: 10px;
+  background: #222429;
+  color: #f0f1f4;
+  font-size: 21px;
+  cursor: pointer;
+}
+@media (max-width: 560px) {
+  .session-timer-dock { width: 145px; }
+  .session-timer-dock .session-timer-controls { width: 198px; min-width: 198px; }
+  .workspace-topbar-actions { gap: 6px; }
+}
+/* ---------- Deepwork timer: redesigned ---------- */
+.workspace-topbar-actions {
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.session-timer-dock {
+  display: flex !important;
+  align-items: center;
+  width: auto !important;
+  max-width: none !important;
+  height: 42px;
+  padding: 3px;
+  gap: 4px;
+  border: 1px solid #34363d;
+  border-radius: 999px;
+  background: #1d1f24;
+  box-shadow: none;
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.session-timer-dock:hover,
+.session-timer-dock.expanded {
+  border-color: #4a4d56;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .3);
+}
+
+/* time pill */
+.session-timer-dock .timer-pill {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: auto !important;
+  min-width: 0;
+  height: 100%;
+  padding: 0 16px 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: #272a31;
+  color: #f4f4f5;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .03em;
+}
+.session-timer-dock .timer-pill:hover { background: #2f323a; }
+
+.timer-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.timer-status-dot.running {
+  background: #5fd39a;
+  box-shadow: 0 0 0 3px rgba(95, 211, 154, .18);
+}
+.timer-status-dot.paused {
+  background: #e8b45f;
+  box-shadow: 0 0 0 3px rgba(232, 180, 95, .18);
+}
+.timer-paused-label {
+  color: #e8b45f;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+
+/* controls that slide out inside the top bar */
+.session-timer-dock .session-timer-controls {
+  position: static !important;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 4px;
+  width: auto !important;
+  min-width: 0 !important;
+  padding: 0 2px 0 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  animation: timer-controls-slide 180ms ease-out both;
+}
+.session-timer-dock .session-timer-controls button {
+  width: auto !important;
+  min-height: 0;
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #d8dae0;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background .15s ease, color .15s ease;
+}
+.session-timer-dock .session-timer-controls button:hover:not(:disabled) {
+  background: #2c2f37;
+  color: #fff;
+}
+.session-timer-dock .session-timer-controls button:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+.session-timer-dock .session-timer-controls .timer-end-session {
+  background: rgba(255, 99, 110, .12);
+  color: #ff8189;
+}
+.session-timer-dock .session-timer-controls .timer-end-session:hover:not(:disabled) {
+  background: rgba(255, 99, 110, .22);
+  color: #ffa0a6;
+}
+
+@keyframes timer-controls-slide {
+  from { opacity: 0; transform: translateX(-8px); }
+  to   { opacity: 1; transform: translateX(0); }
 }

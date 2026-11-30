@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   isPermissionGranted,
@@ -49,6 +50,10 @@ const MAX_DESCRIPTION_LENGTH = 250;
 const [showDescriptionInput, setShowDescriptionInput] = useState(false);
 const [editingTaskDescription, setEditingTaskDescription] = useState("");
 const [activeApplication, setActiveApplication] = useState<string | null>(null);
+const [showAppSwitcher, setShowAppSwitcher] = useState(false);
+const [appSwitcherIndex, setAppSwitcherIndex] = useState(0);
+const appSwitcherIndexRef = useRef(0);
+const appSwitcherOpenRef = useRef(false);
 const workspaceContentRef = useRef<HTMLElement | null>(null);
 
 
@@ -63,27 +68,22 @@ useEffect(() => {
   let disposed = false;
 
   const resizeEmbeddedWindow = async () => {
-    const rect = workspace.getBoundingClientRect();
-
-    if (rect.width <= 0 || rect.height <= 0) {
-      return;
-    }
-
     cancelAnimationFrame(resizeFrame);
 
     resizeFrame = requestAnimationFrame(async () => {
       if (disposed) return;
 
       try {
-        // SetWindowPos expects physical pixels in the parent HWND's client
-        // coordinate space. The workspace rectangle is measured in CSS pixels.
+        const rect = workspace.getBoundingClientRect();
         const scaleFactor = window.devicePixelRatio || 1;
+
+        if (rect.width <= 0 || rect.height <= 0) return;
 
         await invoke("resize_embedded_window", {
           x: Math.round(rect.left * scaleFactor),
           y: Math.round(rect.top * scaleFactor),
-          width: Math.max(1, Math.round(rect.width * scaleFactor)),
-          height: Math.max(1, Math.round(rect.height * scaleFactor)),
+          width: Math.round(rect.width * scaleFactor),
+          height: Math.round(rect.height * scaleFactor),
         });
       } catch (error) {
         console.error(
@@ -92,8 +92,72 @@ useEffect(() => {
         );
       }
     });
+  }; // THIS WAS MISSING
+  useEffect(() => {
+  const workspace = workspaceContentRef.current;
+
+  if (!workspace || !activeApplication) {
+    return;
+  }
+
+  let resizeFrame = 0;
+  let disposed = false;
+
+  const resizeEmbeddedWindow = () => {
+    cancelAnimationFrame(resizeFrame);
+
+    resizeFrame = requestAnimationFrame(async () => {
+      if (disposed) return;
+
+      try {
+        const rect = workspace.getBoundingClientRect();
+        const scaleFactor = window.devicePixelRatio || 1;
+
+        // Native app windows always draw above the web page, so popups can't
+        // overlap them. Push the app down below any open popup instead.
+        const overlayBottom = Math.max(
+          0,
+          ...Array.from(
+            document.querySelectorAll<HTMLElement>(
+              ".session-timer-controls, .session-task-popover"
+            )
+          ).map((element) => element.getBoundingClientRect().bottom)
+        );
+
+        const inset =
+          overlayBottom > rect.top
+            ? Math.ceil(overlayBottom - rect.top) + 8
+            : 0;
+
+        const height = rect.height - inset;
+
+        if (rect.width <= 0 || height <= 0) return;
+
+        await invoke("resize_embedded_window", {
+          x: Math.round(rect.left * scaleFactor),
+          y: Math.round((rect.top + inset) * scaleFactor),
+          width: Math.round(rect.width * scaleFactor),
+          height: Math.round(height * scaleFactor),
+        });
+      } catch (error) {
+        console.error("Failed to resize embedded application:", error);
+      }
+    });
   };
 
+  const observer = new ResizeObserver(() => {
+    resizeEmbeddedWindow();
+  });
+
+  observer.observe(workspace);
+  resizeEmbeddedWindow();
+
+  return () => {
+    disposed = true;
+    observer.disconnect();
+    cancelAnimationFrame(resizeFrame);
+  };
+}, [activeApplication, isTimerExpanded, showSessionTaskForm]);
   const observer = new ResizeObserver(() => {
     void resizeEmbeddedWindow();
   });
@@ -110,6 +174,7 @@ useEffect(() => {
 }, [activeApplication]);
 
 
+
 function getProcessName(application: string): string {
   const normalized = application.toLowerCase();
 
@@ -123,6 +188,10 @@ function getProcessName(application: string): string {
     normalized === "code"
   ) {
     return "Code.exe";
+  }
+
+  if (normalized.includes("myasus")) {
+    return "AsusMyASUS.exe";
   }
 
   return application;
@@ -213,9 +282,62 @@ const [sessionStartedAt, setSessionStartedAt] = useState<Date | null>(null);
 const [isFocusPaused, setIsFocusPaused] = useState(false);
 const [isTimerManuallyPaused, setIsTimerManuallyPaused] = useState(false);
 const [isTimerExpanded, setIsTimerExpanded] = useState(false);
+const timerHoverCloseRef = useRef<number | null>(null);
+const sessionTaskWasPausedRef = useRef(false);
 const [continueWorking, setContinueWorking] = useState(false);
-const [, setShowSessionTaskForm] = useState(false);
+const [completionReady, setCompletionReady] = useState(false);
+const sessionSecondsRef = useRef(sessionSeconds);
+const continueWorkingRef = useRef(continueWorking);
+const [showSessionTaskForm, setShowSessionTaskForm] = useState(false);
+const [sessionTaskDraft, setSessionTaskDraft] = useState("");
+const embeddedAppsHiddenForTimerRef = useRef(false);
+
+const hideEmbeddedAppsForTimer = async () => {
+  if (embeddedAppsHiddenForTimerRef.current) return;
+
+  await invoke("set_embedded_applications_visible", {
+    visible: false,
+  });
+
+  embeddedAppsHiddenForTimerRef.current = true;
+};
+
+const restoreEmbeddedAppsAfterTimer = async () => {
+  if (!embeddedAppsHiddenForTimerRef.current) return;
+
+  await invoke("set_embedded_applications_visible", {
+    visible: true,
+  });
+
+  await invoke("focus_embedded_application");
+
+  embeddedAppsHiddenForTimerRef.current = false;
+};
+const closeSessionTaskForm = async () => {
+  setShowSessionTaskForm(false);
+
+  setSessionTaskDraft("");
+  setSessionTaskDescription("");
+  setSessionTaskDueDate("");
+
+  try {
+    await restoreEmbeddedAppsAfterTimer();
+  } catch (error) {
+    console.error("Could not restore application after Add Task:", error);
+    window.alert("The application could not be restored. Please try switching apps again.");
+  }
+
+  setIsTimerManuallyPaused(sessionTaskWasPausedRef.current);
+};
+const [sessionTaskDescription, setSessionTaskDescription] = useState("");
+const [sessionTaskDueDate, setSessionTaskDueDate] = useState("");
 const [, setFocusLockSupport] = useState<string | null>(null);
+
+useEffect(() => {
+  sessionSecondsRef.current = sessionSeconds;
+  continueWorkingRef.current = continueWorking;
+}, [sessionSeconds, continueWorking]);
+
 useEffect(() => {
   const checkFocusLockSupport = async () => {
     try {
@@ -283,6 +405,11 @@ const normalizeAppName = (name: string) => {
   const checkActiveApplication = async () => {
     if (checking) return;
 
+    if (sessionSecondsRef.current <= 0 && !continueWorkingRef.current) {
+      setIsFocusPaused(false);
+      return;
+    }
+
     checking = true;
 
     try {
@@ -312,7 +439,8 @@ const matchedApplication = applications.find((app) => {
   );
 });
 
-const isAllowed = Boolean(matchedApplication);
+const isDeepworkActive = activePath.toLowerCase().includes("deepwork");
+const isAllowed = Boolean(matchedApplication) || isDeepworkActive;
 if (applications.length === 0) {
   try {
     const activeApplication = await invoke<string>(
@@ -347,14 +475,18 @@ console.log(
 );
 if (isAllowed) {
   disallowedChecksRef.current = 0;
-  lastAllowedApplicationRef.current = matchedApplication!;
+  if (matchedApplication) {
+    lastAllowedApplicationRef.current = matchedApplication;
+  }
   setIsFocusPaused(false);
 } else {
   disallowedChecksRef.current += 1;
   setIsFocusPaused(true);
 
-  // Wait for two consecutive disallowed detections.
-  if (disallowedChecksRef.current < 2) {
+  // Restore on the first confirmed disallowed foreground window. The
+  // previous two-poll delay allowed Windows Task Switching and other apps
+  // to remain in front for up to two seconds.
+  if (disallowedChecksRef.current < 1) {
     return;
   }
 
@@ -395,9 +527,12 @@ if (isAllowed) {
     null;
 
   if (targetApplication) {
-    await invoke("focus_application", {
-      appName: targetApplication,
+    // Make the last allowed app the native active child before restoring
+    // Deepwork to the foreground. This keeps React state and HWND state aligned.
+    await invoke("switch_embedded_application", {
+      processName: getProcessName(targetApplication),
     });
+    await invoke("focus_embedded_application");
 
     // Allow the next polling cycle to detect the app switch.
     disallowedChecksRef.current = 0;
@@ -424,7 +559,7 @@ console.log("Allowed app active:", isAllowed);
 
   const interval = window.setInterval(
     checkActiveApplication,
-    1000
+    250
   );
 
   return () => {
@@ -504,6 +639,7 @@ useEffect(() => {
     timerLastTickRef.current = now;
 
     if (previous === null) return;
+    if (sessionSecondsRef.current <= 0) return;
 
     const elapsedSeconds = (now - previous) / 1000;
 
@@ -525,6 +661,139 @@ useEffect(() => {
   };
 }, [screen]);
 
+useEffect(() => {
+  if (screen !== "session" || sessionSeconds > 0 || continueWorking) {
+    setCompletionReady(false);
+    return;
+  }
+
+  let cancelled = false;
+
+  const prepareCompletionDialog = async () => {
+    try {
+      await invoke("stop_alt_tab_hook");
+      await invoke("set_embedded_applications_visible", { visible: false });
+    } catch (error) {
+      console.error("Could not hide embedded applications for the completion dialog:", error);
+    }
+
+    if (!cancelled) {
+      setCompletionReady(true);
+    }
+  };
+
+  void prepareCompletionDialog();
+
+  return () => {
+    cancelled = true;
+  };
+}, [screen, sessionSeconds <= 0, continueWorking]);
+
+// Keep application switching inside the Deepwork workspace while the
+// WebView has keyboard focus. Ctrl+Tab is also supported as a reliable
+// fallback because Windows reserves Alt+Tab for its system task switcher.
+useEffect(() => {
+  if (screen !== "session" || applications.length < 2) return;
+
+  const handleWorkspaceSwitch = async (event: KeyboardEvent) => {
+    const isCtrlTab = event.ctrlKey && event.key === "Tab";
+    if (!isCtrlTab) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    const currentIndex = Math.max(0, applications.indexOf(activeApplication ?? applications[0]));
+    const direction = event.shiftKey ? -1 : 1;
+    const nextIndex = (currentIndex + direction + applications.length) % applications.length;
+    const nextApplication = applications[nextIndex];
+
+    try {
+      await invoke("switch_embedded_application", {
+        processName: getProcessName(nextApplication),
+      });
+      await invoke("focus_embedded_application");
+      lastAllowedApplicationRef.current = nextApplication;
+      setActiveApplication(nextApplication);
+    } catch (error) {
+      console.error("Workspace application switch failed:", error);
+    }
+  };
+
+  window.addEventListener("keydown", handleWorkspaceSwitch, true);
+  return () => window.removeEventListener("keydown", handleWorkspaceSwitch, true);
+}, [screen, applications, activeApplication]);
+
+// Receive global Alt+Tab actions from the Rust low-level keyboard hook.
+useEffect(() => {
+  if (screen !== "session" || applications.length < 2) return;
+
+  let disposed = false;
+  let unlisten: (() => void) | undefined;
+
+  const restoreSelectedApplication = async (application: string) => {
+    try {
+      await invoke("switch_embedded_application", {
+        processName: getProcessName(application),
+      });
+      await invoke("set_embedded_applications_visible", { visible: true });
+      await invoke("focus_embedded_application");
+      lastAllowedApplicationRef.current = application;
+      setActiveApplication(application);
+    } catch (error) {
+      console.error("Could not restore the selected workspace application:", error);
+    }
+  };
+
+  void listen<string>("deepwork-alt-tab", async (event) => {
+    const action = event.payload;
+
+    if (action === "open") {
+      const currentIndex = Math.max(0, applications.indexOf(activeApplication ?? applications[0]));
+      appSwitcherIndexRef.current = currentIndex;
+      setAppSwitcherIndex(currentIndex);
+      appSwitcherOpenRef.current = true;
+      setShowAppSwitcher(true);
+      try {
+        // Native child HWNDs sit above the WebView, so hide them while the
+        // React switcher is displayed.
+        await invoke("set_embedded_applications_visible", { visible: false });
+      } catch (error) {
+        console.error("Could not hide embedded applications for the switcher:", error);
+      }
+      return;
+    }
+
+    if (action === "next" || action === "previous") {
+      if (!appSwitcherOpenRef.current) return;
+      const direction = action === "next" ? 1 : -1;
+      const nextIndex = (appSwitcherIndexRef.current + direction + applications.length) % applications.length;
+      appSwitcherIndexRef.current = nextIndex;
+      setAppSwitcherIndex(nextIndex);
+      return;
+    }
+
+    if (action === "cancel" || action === "commit") {
+      if (!appSwitcherOpenRef.current) return;
+      appSwitcherOpenRef.current = false;
+      setShowAppSwitcher(false);
+      const selectedIndex = action === "commit"
+        ? appSwitcherIndexRef.current
+        : Math.max(0, applications.indexOf(activeApplication ?? applications[0]));
+      const selectedApplication = applications[selectedIndex] ?? applications[0];
+      if (selectedApplication) await restoreSelectedApplication(selectedApplication);
+    }
+  }).then((stopListening) => {
+    if (disposed) stopListening();
+    else unlisten = stopListening;
+  }).catch((error) => console.error("Could not listen for Alt+Tab events:", error));
+
+  return () => {
+    disposed = true;
+    unlisten?.();
+    appSwitcherOpenRef.current = false;
+    setShowAppSwitcher(false);
+  };
+}, [screen, applications, activeApplication]);
 
 const changeHours = (amount: number) => {
   setHours((current) => {
@@ -1021,6 +1290,7 @@ setShowApplicationPicker(true);
 try {
   // Initialize the session before attempting native embedding.
   setActiveApplication(applications[0]);
+  lastAllowedApplicationRef.current = applications[0];
   setSessionSeconds(totalSeconds);
   setPlannedSessionSeconds(totalSeconds);
   setFocusedSeconds(0);
@@ -1030,53 +1300,116 @@ try {
   setIsTimerManuallyPaused(false);
   setIsTimerExpanded(false);
   setContinueWorking(false);
+  setCompletionReady(false);
 
   // Render the workspace first.
   navigateTo("session");
 
-  // Test embedding only the first selected application.
+  // Launch/embed apps independently. A single unsupported app must not
+  // prevent the remaining selected apps (for example Discord) from loading.
   window.setTimeout(async () => {
-    try {
-      const application = applications[0];
+    const embeddedApplications: string[] = [];
+    const failedApplications: string[] = [];
 
-      await invoke("launch_application", {
-        appName: application,
-      });
-
-      await new Promise((resolve) =>
-        window.setTimeout(resolve, 1000)
-      );
-
-      await invoke("embed_application_window", {
-        processName: getProcessName(application),
-      });
-      // Give Windows a moment to attach and show the native window.
-await new Promise((resolve) => window.setTimeout(resolve, 150));
-
-const workspace = workspaceContentRef.current;
-
-if (workspace) {
-  const rect = workspace.getBoundingClientRect();
-  const scaleFactor = window.devicePixelRatio || 1;
-
-  await invoke("resize_embedded_window", {
-    x: Math.round(rect.left * scaleFactor),
-    y: Math.round(rect.top * scaleFactor),
-    width: Math.max(1, Math.round(rect.width * scaleFactor)),
-    height: Math.max(1, Math.round(rect.height * scaleFactor)),
-  });
-}
-    } catch (error) {
-      console.error(
-        "Single-application embedding test failed:",
-        error
-      );
-
-      window.alert(
-        `Could not embed the application: ${error}`
-      );
+    for (const application of applications) {
+      try {
+        await invoke("launch_application", { appName: application });
+        await invoke("embed_application_window", {
+          processName: getProcessName(application),
+        });
+        embeddedApplications.push(application);
+      } catch (error) {
+        console.error(`Could not launch/embed ${application}:`, error);
+        failedApplications.push(`${application}: ${String(error)}`);
+      }
     }
-  }, 300);
+
+    if (embeddedApplications.length === 0) {
+      try {
+        await invoke("stop_alt_tab_hook");
+        await invoke("detach_embedded_window");
+      } catch (cleanupError) {
+        console.error("Session startup cleanup failed:", cleanupError);
+      }
+      setSessionSeconds(0);
+      setSessionStartedAt(null);
+      setActiveApplication(null);
+      setScreen("applications");
+      window.alert(
+        `None of the selected applications could be embedded.\\n\\n${failedApplications.join("\\n")}`
+      );
+      return;
+    }
+
+    // Keep the active workspace list in sync with windows that really embedded.
+    setApplications(embeddedApplications);
+    const firstApplication = embeddedApplications[0];
+
+    try {
+      await invoke("switch_embedded_application", {
+        processName: getProcessName(firstApplication),
+      });
+      await invoke("focus_embedded_application");
+
+      if (embeddedApplications.length > 1) {
+        console.info("[Deepwork] Requesting global Alt+Tab hook installation");
+        await invoke("start_alt_tab_hook");
+        console.info("[Deepwork] Global Alt+Tab hook command completed");
+      }
+
+      setActiveApplication(firstApplication);
+      lastAllowedApplicationRef.current = firstApplication;
+
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      );
+
+      const workspace = workspaceContentRef.current;
+      if (workspace) {
+        const rect = workspace.getBoundingClientRect();
+        const scaleFactor = window.devicePixelRatio || 1;
+        await invoke("resize_embedded_window", {
+          x: Math.round(rect.left * scaleFactor),
+          y: Math.round(rect.top * scaleFactor),
+          width: Math.max(1, Math.round(rect.width * scaleFactor)),
+          height: Math.max(1, Math.round(rect.height * scaleFactor)),
+        });
+      }
+
+      // Temporary, read-only MyASUS diagnostics. This does not change
+      // window visibility, focus locking, embedding, or Alt+Tab behavior.
+      if (embeddedApplications.some((name) => name.toLowerCase().includes("myasus"))) {
+        void (async () => {
+          for (const [index, delay] of [2000, 5000, 10000, 20000].entries()) {
+            await new Promise<void>((resolve) => window.setTimeout(resolve, delay));
+            try {
+              const diagnostic = await invoke<string>("diagnose_application_window", {
+                processName: getProcessName("MyASUS"),
+              });
+              console.info(`[Deepwork MyASUS diagnostic snapshot ${index + 1}]\n${diagnostic}`);
+            } catch (diagnosticError) {
+              console.error("MyASUS diagnostic failed:", diagnosticError);
+            }
+          }
+        })();
+      }
+
+      if (failedApplications.length > 0) {
+        window.alert(
+          `These applications could not be embedded, but the others are ready:\\n\\n${failedApplications.join("\\n")}`
+        );
+      }
+    } catch (error) {
+      console.error("Could not initialize the embedded workspace:", error);
+      try {
+        await invoke("stop_alt_tab_hook");
+        await invoke("detach_embedded_window");
+      } catch (cleanupError) {
+        console.error("Could not restore applications after startup failed:", cleanupError);
+      }
+      window.alert(`Could not initialize the workspace: ${error}`);
+    }
+  }, 350);
 } catch (error) {
   console.error("Failed to start work session:", error);
   window.alert(`Could not start the work session: ${error}`);
@@ -1102,14 +1435,19 @@ if (screen === "session") {
   const formattedTime = `${String(sessionHours).padStart(2, "0")}:${String(sessionMinutes).padStart(2, "0")}:${String(sessionRemainingSeconds).padStart(2, "0")}`;
 
   const finishSession = async () => {
-    // Detach native application windows before unmounting the workspace.
-    // Otherwise the HWND remains parented to Deepwork and can stay visible
-    // over the home screen after the session ends.
+    try { await invoke("set_embedded_window_cutouts", { rects: [] }); } catch {}   
+    try { await invoke("stop_alt_tab_hook"); } catch (error) { console.error("Could not stop Alt+Tab hook:", error); }
+    setShowAppSwitcher(false);
+    appSwitcherOpenRef.current = false;
+    // Restore embedded windows to their original desktop parent before
+    // leaving the workspace. This deliberately keeps every app running;
+    // ownership-aware closing of Deepwork-launched processes is not yet wired.
     try {
       await invoke<string>("detach_embedded_window");
     } catch (error) {
       console.error("Failed to restore embedded application windows:", error);
-      window.alert(`Could not fully restore application windows: ${error}`);
+      window.alert(`Could not restore selected applications: ${error}`);
+      return;
     }
 
     if (sessionStartedAt) {
@@ -1158,6 +1496,7 @@ if (screen === "session") {
     setIsFocusPaused(false);
     setIsTimerManuallyPaused(false);
     setContinueWorking(false);
+    setCompletionReady(false);
     setShowSessionTaskForm(false);
     setApplications([]);
     setActiveApplication(null);
@@ -1167,126 +1506,282 @@ if (screen === "session") {
 
 
   return (
-    <main className={`session-screen screen-transition ${isNavigating ? "navigating" : ""}`}>
-      <button className="session-fullscreen-button" aria-label="Toggle fullscreen" onClick={async () => {
-        try {
-          const currentWindow = getCurrentWindow();
-          await currentWindow.setFullscreen(!(await currentWindow.isFullscreen()));
-        } catch (error) {
-          console.error("Could not toggle fullscreen:", error);
-        }
-      }}>⛶</button>
-
-      <div
-        className={`session-timer-dock ${isTimerExpanded ? "expanded" : "collapsed"}`}
-        onMouseEnter={() => setIsTimerExpanded(true)}
-        onMouseLeave={() => setIsTimerExpanded(false)}
-      >
-        <button className="timer-pill" onClick={() => setIsTimerExpanded((current) => !current)} aria-label="Show timer controls">
-          <span className={`timer-status-dot ${isTimerManuallyPaused || isFocusPaused ? "paused" : "running"}`} />
-          <span>{formattedTime}</span>
-          {isTimerManuallyPaused && <span className="timer-paused-label">Paused</span>}
-        </button>
-        {isTimerExpanded && (
-          <div className="session-timer-controls">
-            <span className="timer-controls-time">{formattedTime}</span>
-            <button onClick={() => setIsTimerManuallyPaused((paused) => !paused)} disabled={sessionSeconds <= 0 || continueWorking}>
-              {isTimerManuallyPaused ? "Resume" : "Pause"}
-            </button>
-            <button className="timer-stop-locked" disabled title="The session cannot be ended early from this control">🔒 Stop</button>
-            <button onClick={() => setShowSessionTaskForm((show) => !show)}>+ Add Task</button>
-          </div>
-        )}
-      </div>
-
-      <div className="session-workspace">
-        <header className="workspace-heading">
-          <div>
-            <p className="session-label">Deepwork</p>
-            <h1>Workspace</h1>
-          </div>
-          <span className="workspace-mode">{continueWorking ? "Continue working" : sessionSeconds <= 0 ? "Time complete" : "Focus session"}</span>
-        </header>
-
-        {isFocusPaused && (
-          <div className="focus-warning">
-            <strong>Focus paused</strong>
-            <p>Return to a selected app to continue your session.</p>
-          </div>
-        )}
+    <main className="session-screen screen-transition">
+      <header className="workspace-topbar">
+        <div className="workspace-brand" aria-label="Deepwork">
+          <span className="workspace-brand-mark">◈</span>
+          <span>deepwork</span>
+        </div>
 
         <nav className="workspace-app-tabs" aria-label="Workspace applications">
-  {applications.map((application) => (
-    <button
-      key={application}
-      type="button"
-      className={`workspace-app-tab ${
-        activeApplication === application ? "active" : ""
-      }`}
-      onClick={async () => {
-        if (activeApplication === application) return;
+          {applications.map((application) => {
+            const appLabel = application.split(/[\\/]/).pop() ?? application;
+            return (
+              <button
+                key={application}
+                type="button"
+                className={`workspace-app-tab ${activeApplication === application ? "active" : ""}`}
+                title={appLabel}
+                onClick={async () => {
+                  if (activeApplication === application) return;
+                  try {
+                    await invoke("switch_embedded_application", {
+                      processName: getProcessName(application),
+                    });
+                    await invoke("focus_embedded_application");
+                    lastAllowedApplicationRef.current = application;
+                    setActiveApplication(application);
+                  } catch (error) {
+                    console.error("Failed to switch embedded application:", error);
+                    window.alert(`Could not switch to ${appLabel}: ${error}`);
+                  }
+                }}
+              >
+                <span className="workspace-tab-status" />
+                {appLabel}
+              </button>
+            );
+          })}
+        </nav>
 
-        try {
-          await invoke("switch_embedded_application", {
-            processName: getProcessName(application),
-          });
-          setActiveApplication(application);
-        } catch (error) {
-          console.error("Failed to switch embedded application:", error);
-          window.alert(`Could not switch to ${application}: ${error}`);
-        }
-      }}
-    >
-      {application.split(/[\\/]/).pop()}
-    </button>
-  ))}
-</nav>
-
-<section
-  className="workspace-app-content"
-  ref={workspaceContentRef}
-  aria-label={
-    activeApplication
-      ? `${activeApplication} workspace`
-      : "Application workspace"
+        <div className="workspace-topbar-actions">
+          {!continueWorking ? (
+            <div
+              className={`session-timer-dock ${isTimerExpanded ? "expanded" : "collapsed"}`}
+              onMouseEnter={async () => {
+  if (timerHoverCloseRef.current !== null) {
+    window.clearTimeout(timerHoverCloseRef.current);
+    timerHoverCloseRef.current = null;
   }
-/>
 
+  try {
+    await hideEmbeddedAppsForTimer();
+    setIsTimerExpanded(true);
+  } catch (error) {
+    console.error("Could not show timer controls:", error);
+  }
+}}
+              onMouseLeave={() => {
+  if (timerHoverCloseRef.current !== null) {
+    window.clearTimeout(timerHoverCloseRef.current);
+  }
 
-        
+  timerHoverCloseRef.current = window.setTimeout(async () => {
+    setIsTimerExpanded(false);
 
-        {sessionSeconds <= 0 && !continueWorking && (
-          <section className="session-complete-card">
-            <h2>Your planned time is complete.</h2>
-            <p>Your focus restrictions will remain active if you continue working.</p>
-            <div className="session-complete-actions">
-              <button className="session-end-primary" onClick={finishSession}>End Session</button>
-              <button className="session-continue-button" onClick={() => { setContinueWorking(true); setIsTimerManuallyPaused(false); }}>Continue Working</button>
-            </div>
-          </section>
-        )}
-        {continueWorking && (
-          <div className="continue-working-note">Timer complete · Focus monitoring remains active.</div>
-        )}
-      </div>
-      <button
-  type="button"
+    if (!showSessionTaskForm) {
+      try {
+        await restoreEmbeddedAppsAfterTimer();
+      } catch (error) {
+        console.error("Could not restore embedded applications:", error);
+      }
+    }
+
+    timerHoverCloseRef.current = null;
+  }, 700);
+}}
+            >
+              <button className="timer-pill" onClick={() => setIsTimerExpanded((current) => !current)} aria-label="Show timer controls">
+                <span className={`timer-status-dot ${isTimerManuallyPaused || isFocusPaused ? "paused" : "running"}`} />
+                <span>{formattedTime}</span>
+                {isTimerManuallyPaused && <span className="timer-paused-label">Paused</span>}
+              </button>
+              {isTimerExpanded && (
+                <div className="session-timer-controls">
+                  <button onClick={() => setIsTimerManuallyPaused((paused) => !paused)} disabled={sessionSeconds <= 0}>
+                    {isTimerManuallyPaused ? "Resume timer" : "Pause timer"}
+                  </button>
+                  <button
   onClick={async () => {
-    try {
-      await invoke("switch_embedded_application", {
-        processName: "Discord.exe",
-      });
+    if (timerHoverCloseRef.current !== null) {
+      window.clearTimeout(timerHoverCloseRef.current);
+      timerHoverCloseRef.current = null;
+    }
 
-      window.alert("Switched to Discord successfully.");
+    try {
+      await hideEmbeddedAppsForTimer();
+
+      sessionTaskWasPausedRef.current = isTimerManuallyPaused;
+
+      setIsTimerManuallyPaused(true);
+      setSessionTaskDraft("");
+      setSessionTaskDescription("");
+      setSessionTaskDueDate("");
+      setIsTimerExpanded(false);
+      setShowSessionTaskForm(true);
     } catch (error) {
-      console.error("Failed to switch application:", error);
-      window.alert(`Could not switch application: ${error}`);
+      console.error("Could not open Add Task form:", error);
+      window.alert("Could not open Add Task. Please try again.");
     }
   }}
 >
-  Test Discord Embedding
+  + Add task
 </button>
+                  <button className="timer-end-session" onClick={finishSession}>End session</button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <button className="workspace-end-button" onClick={finishSession}>End session</button>
+          )}
 
+          <button className="session-fullscreen-button" aria-label="Toggle fullscreen" onClick={async () => {
+            try {
+              const currentWindow = getCurrentWindow();
+              await currentWindow.setFullscreen(!(await currentWindow.isFullscreen()));
+            } catch (error) {
+              console.error("Could not toggle fullscreen:", error);
+            }
+          }}>⛶</button>
+        </div>
+      </header>
+
+      <section
+        className="workspace-app-content"
+        ref={workspaceContentRef}
+        aria-label={activeApplication ? `${activeApplication} workspace` : "Application workspace"}
+      />
+
+      {showAppSwitcher && (
+        <div className="deepwork-switcher-overlay" role="dialog" aria-label="Switch application">
+          <div className="deepwork-switcher-panel">
+            <p className="deepwork-switcher-eyebrow">DEEPWORK WORKSPACE</p>
+            <h2>Switch application</h2>
+            <div className="deepwork-switcher-list">
+              {applications.map((application, index) => {
+                const label = application.split(/[\\/]/).pop() ?? application;
+                const initials = label.replace(/\.exe$/i, "").slice(0, 2).toUpperCase();
+                return (
+                  <div key={application} className={`deepwork-switcher-item ${appSwitcherIndex === index ? "selected" : ""}`}>
+                    <span className="deepwork-switcher-icon">{initials}</span>
+                    <span className="deepwork-switcher-name">{label.replace(/\.exe$/i, "")}</span>
+                    {appSwitcherIndex === index && <span className="deepwork-switcher-check">✓</span>}
+                  </div>
+                );
+              })}
+            </div>
+            <p className="deepwork-switcher-hint">Release Alt to switch <span>·</span> Esc to cancel</p>
+          </div>
+        </div>
+      )}
+
+      {isFocusPaused && (
+        <div className="focus-warning workspace-focus-warning">
+          <strong>Focus paused</strong>
+          <span>Return to a selected application to continue your session.</span>
+        </div>
+      )}
+
+      {showSessionTaskForm && (
+        <form
+          className="session-task-popover session-task-form"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const text = sessionTaskDraft.trim();
+            if (!text) return;
+            const dueDate = sessionTaskDueDate
+              ? (() => {
+                  const [year, month, day] = sessionTaskDueDate.split("-").map(Number);
+                  return new Date(year, month - 1, day);
+                })()
+              : null;
+            setTasks((current) => [...current, {
+              id: nextTaskId,
+              text,
+              description: sessionTaskDescription.trim(),
+              date: dueDate,
+              completed: false,
+            }]);
+            setNextTaskId((current) => current + 1);
+            setSessionTaskDraft("");
+            setSessionTaskDescription("");
+            setSessionTaskDueDate("");
+            await closeSessionTaskForm();
+          }}
+        >
+          <div className="session-task-popover-heading">
+            <div>
+              <strong>Add a new task</strong>
+              <p>Capture your task and stay focused.</p>
+            </div>
+            <button type="button" aria-label="Close task form" onClick={() => {
+              setShowSessionTaskForm(false);
+              setSessionTaskDraft("");
+              setSessionTaskDescription("");
+              setSessionTaskDueDate("");
+              setIsTimerManuallyPaused(sessionTaskWasPausedRef.current);
+            }}>×</button>
+          </div>
+          <label htmlFor="session-task-title">Task name</label>
+          <input
+            id="session-task-title"
+            autoFocus
+            value={sessionTaskDraft}
+            onChange={(event) => setSessionTaskDraft(event.target.value)}
+            placeholder="Task title"
+            maxLength={120}
+          />
+          <label htmlFor="session-task-description">Description</label>
+          <textarea
+            id="session-task-description"
+            value={sessionTaskDescription}
+            onChange={(event) => setSessionTaskDescription(event.target.value)}
+            placeholder="Description (optional)"
+            maxLength={MAX_DESCRIPTION_LENGTH}
+          />
+          <label htmlFor="session-task-due-date">Due date <span>(optional)</span></label>
+          <input
+            id="session-task-due-date"
+            className="session-task-date-input"
+            type="date"
+            value={sessionTaskDueDate}
+            onChange={(event) => setSessionTaskDueDate(event.target.value)}
+          />
+          <div className="session-task-popover-actions">
+            <button type="button" onClick={() => {
+              setShowSessionTaskForm(false);
+              setSessionTaskDraft("");
+              setSessionTaskDescription("");
+              setSessionTaskDueDate("");
+              setIsTimerManuallyPaused(sessionTaskWasPausedRef.current);
+            }}>Cancel</button>
+            <button type="submit" disabled={!sessionTaskDraft.trim()}>Save task</button>
+          </div>
+        </form>
+      )}
+
+      {sessionSeconds <= 0 && !continueWorking && completionReady && (
+        <div className="session-complete-overlay" role="dialog" aria-modal="true" aria-labelledby="session-complete-title">
+          <section className="session-complete-modal">
+            <span className="session-complete-icon">✓</span>
+            <p className="session-complete-eyebrow">FOCUS SESSION</p>
+            <h2 id="session-complete-title">Your time is up</h2>
+            <p>Your planned focus time is complete. You can close your workspace or keep working without the countdown.</p>
+            <div className="session-complete-actions">
+              <button className="session-end-primary" onClick={finishSession}>End session</button>
+              <button
+                className="session-continue-button"
+                onClick={async () => {
+                  try {
+                    await invoke("set_embedded_applications_visible", { visible: true });
+                    await invoke("focus_embedded_application");
+                    if (applications.length > 1) await invoke("start_alt_tab_hook");
+                    setCompletionReady(false);
+                    setContinueWorking(true);
+                    setIsTimerManuallyPaused(false);
+                    setIsTimerExpanded(false);
+                  } catch (error) {
+                    console.error("Could not restore the active application:", error);
+                    window.alert(`Could not restore the workspace application: ${error}`);
+                  }
+                }}
+              >
+                Continue working
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </main>
   );
 }
