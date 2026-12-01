@@ -19,7 +19,7 @@ import {
   type TaskItem,
 } from "./lib/workspaceSync";
 
-type Screen = "welcome" | "auth" | "account" | "home" | "work" | "tasks" | "history" | "timer" | "applications" | "session";
+type Screen = "welcome" | "download" | "auth" | "account" | "home" | "work" | "tasks" | "history" | "timer" | "applications" | "session";
 type Application = {
   name: string;
   path: string;
@@ -27,18 +27,20 @@ type Application = {
 };
 function App() {
     const isDesktopApp = isTauri();
+    const windowsInstallerHref = "https://github.com/chandrasahith/deepwork/releases/latest/download/deepwork-windows-setup.exe";
     const windowsDownloadHref = isDesktopApp
-      ? "https://github.com/chandrasahith/deepwork/releases/latest/download/deepwork-windows-setup.exe"
-      : import.meta.env.DEV
-        ? "https://github.com/chandrasahith/deepwork/releases/latest"
-        : "/download";
+      ? windowsInstallerHref
+      : "/download";
     
     const warningSentRef = useRef(false);
     
     const disallowedChecksRef = useRef(0);
     
     const lastAllowedApplicationRef = useRef<string | null>(null);
-  const [screen, setScreen] = useState<Screen>("welcome");
+  const [screen, setScreen] = useState<Screen>(() => {
+    const path = window.location.pathname.replace(/\/+$/, "") || "/";
+    return !isTauri() && path === "/download" ? "download" : "welcome";
+  });
   const [authMode, setAuthMode] = useState<"login" | "signup" | "reset" | "newPassword">("login");
   const [showAuthPassword, setShowAuthPassword] = useState(false);
   const [authFeedback, setAuthFeedback] = useState("");
@@ -3178,6 +3180,57 @@ if (screen === "auth") {
           }}>{isReset ? "Sign in" : isSignup ? "Log in" : "Create an account"}</button>
         </p>
       </section>
+    </main>
+  );
+}
+
+if (!isDesktopApp && screen === "download") {
+  return (
+    <main className="landing-page landing-download-page">
+      <header className="landing-nav download-page-nav">
+        <a className="landing-brand" href="/" aria-label="DeepWork home">
+          <img src="/deepwork-logo.png" alt="" />
+          <span>deepwork</span>
+        </a>
+        <a className="download-page-back" href="/">Back to DeepWork</a>
+      </header>
+      <section className="download-page-main">
+        <div className="download-page-card">
+          <div className="download-page-icon-wrap">
+            <img src="/deepwork-logo.png" alt="" />
+          </div>
+          <span className="landing-eyebrow">WINDOWS DESKTOP APP</span>
+          <h1>Download DeepWork</h1>
+          <p className="download-page-lede">
+            Bring your selected desktop apps into a focused workspace, switch between them inside your session, and keep your tasks close.
+          </p>
+          <a
+            className="download-page-button"
+            href={windowsInstallerHref}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Download for Windows <span aria-hidden="true">↓</span>
+          </a>
+          <p className="download-page-meta">Version 0.1.0 <i /> 64-bit Windows installer <i /> .exe</p>
+          <div className="download-page-divider" />
+          <div className="download-page-steps">
+            <div><span>01</span><p>Download the installer.</p></div>
+            <div><span>02</span><p>Open it and follow the setup prompts.</p></div>
+            <div><span>03</span><p>Launch DeepWork and start a focus session.</p></div>
+          </div>
+          <p className="download-page-browser-copy">
+            Don’t want to install anything? <a href="/">Use DeepWork in your browser.</a>
+          </p>
+        </div>
+      </section>
+      <footer className="landing-footer download-page-footer">
+        <a className="landing-brand" href="/" aria-label="DeepWork home">
+          <img src="/deepwork-logo.png" alt="" />
+          <span>deepwork</span>
+        </a>
+        <span>Make room for meaningful work.</span>
+      </footer>
     </main>
   );
 }

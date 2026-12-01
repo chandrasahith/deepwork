@@ -1,10 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "redirects": [
+  "rewrites": [
     {
       "source": "/download",
-      "destination": "https://github.com/chandrasahith/deepwork/releases/latest/download/deepwork-windows-setup.exe",
-      "permanent": false
+      "destination": "/"
     }
   ]
 }
