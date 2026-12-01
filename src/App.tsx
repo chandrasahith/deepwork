@@ -27,6 +27,11 @@ type Application = {
 };
 function App() {
     const isDesktopApp = isTauri();
+    const windowsDownloadHref = isDesktopApp
+      ? "https://github.com/chandrasahith/deepwork/releases/latest/download/deepwork-windows-setup.exe"
+      : import.meta.env.DEV
+        ? "https://github.com/chandrasahith/deepwork/releases/latest"
+        : "/download";
     
     const warningSentRef = useRef(false);
     
@@ -3189,7 +3194,6 @@ if (!isDesktopApp && screen === "welcome") {
           <a href="#features">Features</a>
           <a href="#how-it-works">How it works</a>
           <a href="#desktop-app">Windows app</a>
-          <button type="button" onClick={() => navigateTo("home")}>Dashboard</button>
         </nav>
         <div className="landing-nav-actions">
           <button type="button" className="landing-signin" onClick={() => {
@@ -3202,8 +3206,8 @@ if (!isDesktopApp && screen === "welcome") {
           }}>
             {authUser ? accountFirstName || "Account" : "Sign in"}
           </button>
-          <button type="button" className="landing-nav-cta" onClick={() => navigateTo("timer")}>
-            Start focusing
+          <button type="button" className="landing-nav-cta" onClick={() => navigateTo("home")}>
+            Open dashboard
           </button>
         </div>
       </header>
@@ -3219,7 +3223,7 @@ if (!isDesktopApp && screen === "welcome") {
             <button type="button" className="landing-primary-cta" onClick={() => navigateTo("timer")}>
               Try the browser timer <span aria-hidden="true">→</span>
             </button>
-            <a className="landing-secondary-cta" href="https://github.com/chandrasahith/deepwork/releases/latest" target="_blank" rel="noreferrer">
+            <a className="landing-secondary-cta" href={windowsDownloadHref} target="_blank" rel="noreferrer">
               Get the Windows app
             </a>
           </div>
@@ -3294,7 +3298,7 @@ if (!isDesktopApp && screen === "welcome") {
             <h2>Bring your apps into focus.</h2>
             <p>The Windows app adds selected app workspaces and native app switching.</p>
           </div>
-          <a href="https://github.com/chandrasahith/deepwork/releases/latest" target="_blank" rel="noreferrer">
+          <a href={windowsDownloadHref} target="_blank" rel="noreferrer">
             Download for Windows <span aria-hidden="true">↗</span>
           </a>
         </div>
@@ -3342,7 +3346,7 @@ return (
     </button>
     <a
       className="welcome-download-link"
-      href="https://github.com/chandrasahith/deepwork/releases/latest"
+      href={windowsDownloadHref}
       target="_blank"
       rel="noreferrer"
       onClick={(event) => event.stopPropagation()}

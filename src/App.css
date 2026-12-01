@@ -4248,7 +4248,6 @@ body {
 }
 .landing-nav-links { display: flex; align-items: center; gap: 34px; }
 .landing-nav-links a,
-.landing-nav-links button,
 .landing-signin {
   color: #a6a7b0;
   font: inherit;
@@ -4256,7 +4255,6 @@ body {
   text-decoration: none;
   transition: color .18s ease;
 }
-.landing-nav-links button { border: 0; padding: 0; background: transparent; cursor: pointer; }
 .landing-nav-links a:hover,
 .landing-signin:hover { color: #f2f2f5; }
 .landing-nav-actions { display: flex; align-items: center; gap: 18px; }
