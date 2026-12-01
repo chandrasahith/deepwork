@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { User } from "@supabase/supabase-js";
 import {
   isPermissionGranted,
@@ -27,9 +28,14 @@ type Application = {
 };
 function App() {
     const isDesktopApp = isTauri();
+    const currentPath = window.location.pathname.replace(/\/+$/, "") || "/";
+    const isBrowserWelcome = !isDesktopApp && currentPath === "/welcome";
     const windowsInstallerHref = "https://github.com/chandrasahith/deepwork/releases/latest/download/deepwork-windows-setup.exe";
+    const windowsDownloadPageHref = import.meta.env.DEV
+      ? `${window.location.origin}/download`
+      : "https://deepwork-workspace.vercel.app/download";
     const windowsDownloadHref = isDesktopApp
-      ? windowsInstallerHref
+      ? windowsDownloadPageHref
       : "/download";
     
     const warningSentRef = useRef(false);
@@ -38,8 +44,7 @@ function App() {
     
     const lastAllowedApplicationRef = useRef<string | null>(null);
   const [screen, setScreen] = useState<Screen>(() => {
-    const path = window.location.pathname.replace(/\/+$/, "") || "/";
-    return !isTauri() && path === "/download" ? "download" : "welcome";
+    return !isDesktopApp && currentPath === "/download" ? "download" : "welcome";
   });
   const [authMode, setAuthMode] = useState<"login" | "signup" | "reset" | "newPassword">("login");
   const [showAuthPassword, setShowAuthPassword] = useState(false);
@@ -3206,7 +3211,7 @@ if (!isDesktopApp && screen === "download") {
           <img src="/deepwork-logo.png" alt="" />
           <span>deepwork</span>
         </a>
-        <a className="download-page-back" href="/">Back to DeepWork</a>
+        <a className="download-page-back" href="/welcome">Back to DeepWork</a>
       </header>
       <section className="download-page-main">
         <div className="download-page-card">
@@ -3234,7 +3239,7 @@ if (!isDesktopApp && screen === "download") {
             <div><span>03</span><p>Launch DeepWork and start a focus session.</p></div>
           </div>
           <p className="download-page-browser-copy">
-            Don’t want to install anything? <a href="/">Use DeepWork in your browser.</a>
+            Don’t want to install anything? <a href="/welcome">Use DeepWork in your browser.</a>
           </p>
         </div>
       </section>
@@ -3249,7 +3254,7 @@ if (!isDesktopApp && screen === "download") {
   );
 }
 
-if (!isDesktopApp && screen === "welcome") {
+if (!isDesktopApp && screen === "welcome" && !isBrowserWelcome) {
   return (
     <main className="landing-page">
       <header className="landing-nav">
@@ -3383,6 +3388,9 @@ if (!isDesktopApp && screen === "welcome") {
           navigateTo("auth");
         }}>Sign in</button>
       </footer>
+      <a className="landing-download-corner" href={windowsDownloadHref}>
+        Download for Windows
+      </a>
     </main>
   );
 }
@@ -3414,9 +3422,17 @@ return (
     <a
       className="welcome-download-link"
       href={windowsDownloadHref}
-      target="_blank"
-      rel="noreferrer"
-      onClick={(event) => event.stopPropagation()}
+      onClick={async (event) => {
+        event.stopPropagation();
+        if (!isDesktopApp) return;
+
+        event.preventDefault();
+        try {
+          await openUrl(windowsDownloadHref);
+        } catch (error) {
+          console.error("Could not open the Windows download page:", error);
+        }
+      }}
     >
       Download for Windows
     </a>

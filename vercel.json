@@ -4,6 +4,10 @@
     {
       "source": "/download",
       "destination": "/"
+    },
+    {
+      "source": "/welcome",
+      "destination": "/"
     }
   ]
 }

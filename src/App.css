@@ -4468,6 +4468,19 @@ body {
 .landing-footer .landing-brand img { width: 29px; height: 29px; }
 .landing-footer button { border: 0; padding: 8px 0 8px 12px; background: transparent; color: #b5b3be; font: inherit; font-size: 11px; cursor: pointer; }
 .landing-footer button:hover { color: #fff; }
+.landing-download-corner {
+  position: fixed;
+  right: 32px;
+  bottom: 28px;
+  z-index: 20;
+  padding: 8px 10px;
+  color: #8f9095;
+  font-size: 13px;
+  text-decoration: none;
+  transition: color .18s ease;
+}
+.landing-download-corner:hover { color: #f2f2f2; }
+.landing-download-corner:focus-visible { border-radius: 4px; outline: 2px solid #a99aff; outline-offset: 3px; }
 .download-page-back { color: #9c9ca6; font-size: 12px; text-decoration: none; transition: color .18s ease; }
 .download-page-back:hover { color: #f2f2f5; }
 .download-page-main { min-height: calc(100vh - 164px); display: grid; place-items: center; padding: 62px 20px; }
@@ -4530,6 +4543,7 @@ body {
   .landing-download-content > a { margin: 4px 0 0; }
   .landing-footer { min-height: 72px; }
   .landing-footer > span { display: none; }
+  .landing-download-corner { right: 16px; bottom: 16px; font-size: 12px; }
   .download-page-main { min-height: calc(100vh - 140px); padding: 38px 16px; }
   .download-page-card { padding: 30px 20px; border-radius: 16px; }
   .download-page-steps { grid-template-columns: 1fr; gap: 0; }
