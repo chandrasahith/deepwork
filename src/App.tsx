@@ -3177,6 +3177,145 @@ if (screen === "auth") {
   );
 }
 
+if (!isDesktopApp && screen === "welcome") {
+  return (
+    <main className="landing-page">
+      <header className="landing-nav">
+        <a className="landing-brand" href="#top" aria-label="DeepWork home">
+          <img src="/deepwork-logo.png" alt="" />
+          <span>deepwork</span>
+        </a>
+        <nav className="landing-nav-links" aria-label="Main navigation">
+          <a href="#features">Features</a>
+          <a href="#how-it-works">How it works</a>
+          <a href="#desktop-app">Windows app</a>
+          <button type="button" onClick={() => navigateTo("home")}>Dashboard</button>
+        </nav>
+        <div className="landing-nav-actions">
+          <button type="button" className="landing-signin" onClick={() => {
+            if (authUser) navigateTo("account");
+            else {
+              setAuthMode("login");
+              setAuthFeedback("");
+              navigateTo("auth");
+            }
+          }}>
+            {authUser ? accountFirstName || "Account" : "Sign in"}
+          </button>
+          <button type="button" className="landing-nav-cta" onClick={() => navigateTo("timer")}>
+            Start focusing
+          </button>
+        </div>
+      </header>
+
+      <section className="landing-hero" id="top">
+        <div className="landing-hero-copy">
+          <span className="landing-eyebrow"><i /> MAKE SPACE FOR FOCUS</span>
+          <h1>Give your best work<br /><em>room to happen.</em></h1>
+          <p className="landing-lede">
+            A quieter place to plan a focus session, keep your tasks close, and build a habit of doing meaningful work.
+          </p>
+          <div className="landing-hero-actions">
+            <button type="button" className="landing-primary-cta" onClick={() => navigateTo("timer")}>
+              Try the browser timer <span aria-hidden="true">→</span>
+            </button>
+            <a className="landing-secondary-cta" href="https://github.com/chandrasahith/deepwork/releases/latest" target="_blank" rel="noreferrer">
+              Get the Windows app
+            </a>
+          </div>
+          <p className="landing-hero-footnote">Start with a timer in your browser. No install needed.</p>
+        </div>
+
+        <div className="landing-preview-wrap" aria-label="Preview of the DeepWork focus timer">
+          <div className="landing-orbit landing-orbit-one" />
+          <div className="landing-orbit landing-orbit-two" />
+          <div className="landing-timer-card">
+            <div className="landing-timer-card-top">
+              <div className="landing-preview-brand">
+                <img src="/deepwork-logo.png" alt="" />
+                <span>FOCUS SESSION</span>
+              </div>
+              <span className="landing-preview-status"><i /> READY</span>
+            </div>
+            <div className="landing-preview-time">25:00</div>
+            <div className="landing-preview-track"><span /></div>
+            <div className="landing-preview-bottom">
+              <span>One thing at a time.</span>
+              <span className="landing-preview-dot">◈</span>
+            </div>
+          </div>
+          <span className="landing-preview-caption">A little structure. A lot more focus.</span>
+        </div>
+      </section>
+
+      <section className="landing-features" id="features">
+        <div className="landing-section-heading">
+          <span className="landing-eyebrow">BUILT AROUND YOUR ATTENTION</span>
+          <h2>Simple tools for deeper work.</h2>
+          <p>Keep the session clear and the setup light.</p>
+        </div>
+        <div className="landing-feature-grid">
+          <article className="landing-feature-card">
+            <span className="landing-feature-icon timer-icon" aria-hidden="true">◷</span>
+            <h3>A timer that stays out of the way</h3>
+            <p>Set a duration and focus with a calm, uncluttered countdown. Browser sessions need no installation.</p>
+          </article>
+          <article className="landing-feature-card">
+            <span className="landing-feature-icon workspace-icon" aria-hidden="true">⌘</span>
+            <h3>Your work, in one workspace</h3>
+            <p>On Windows, bring selected desktop apps into DeepWork and switch between them inside the session.</p>
+          </article>
+          <article className="landing-feature-card">
+            <span className="landing-feature-icon history-icon" aria-hidden="true">↗</span>
+            <h3>Keep your momentum</h3>
+            <p>Capture tasks and review past sessions. Sign in to sync your workspace data with your account.</p>
+          </article>
+        </div>
+      </section>
+
+      <section className="landing-how" id="how-it-works">
+        <div>
+          <span className="landing-eyebrow">A FRESH START, EVERY SESSION</span>
+          <h2>Choose one thing.<br /><em>Give it your attention.</em></h2>
+        </div>
+        <div className="landing-steps">
+          <div><span>01</span><p>Choose a task or decide what you want to work on.</p></div>
+          <div><span>02</span><p>Set a timer that fits the time you have.</p></div>
+          <div><span>03</span><p>Start your session and return when the time is up.</p></div>
+        </div>
+      </section>
+
+      <section className="landing-download" id="desktop-app">
+        <div className="landing-download-glow" />
+        <div className="landing-download-content">
+          <img src="/deepwork-logo.png" alt="" />
+          <div>
+            <span className="landing-eyebrow">PREFER A DESKTOP WORKSPACE?</span>
+            <h2>Bring your apps into focus.</h2>
+            <p>The Windows app adds selected app workspaces and native app switching.</p>
+          </div>
+          <a href="https://github.com/chandrasahith/deepwork/releases/latest" target="_blank" rel="noreferrer">
+            Download for Windows <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+      </section>
+
+      <footer className="landing-footer">
+        <a className="landing-brand" href="#top" aria-label="DeepWork home">
+          <img src="/deepwork-logo.png" alt="" />
+          <span>deepwork</span>
+        </a>
+        <span>Make room for meaningful work.</span>
+        <button type="button" onClick={() => {
+          setAuthMode("login");
+          setAuthFeedback("");
+          navigateTo("auth");
+        }}>Sign in</button>
+      </footer>
+    </main>
+  );
+}
+
 return (
   <main
     className={`welcome screen-transition ${
@@ -3201,6 +3340,15 @@ return (
     <button className="start-work">
       lets get into the work
     </button>
+    <a
+      className="welcome-download-link"
+      href="https://github.com/chandrasahith/deepwork/releases/latest"
+      target="_blank"
+      rel="noreferrer"
+      onClick={(event) => event.stopPropagation()}
+    >
+      Download for Windows
+    </a>
     <button
       className="welcome-sync-link"
       onClick={async (event) => {
