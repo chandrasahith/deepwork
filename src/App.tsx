@@ -1821,7 +1821,7 @@ if (screen === "session") {
       ) : (
       <header className="workspace-topbar">
         <div className="workspace-brand" aria-label="Deepwork">
-          <span className="workspace-brand-mark">◈</span>
+          <img className="workspace-brand-mark" src="/deepwork-logo.png" alt="" />
           <span>deepwork</span>
         </div>
 
@@ -2985,7 +2985,10 @@ if (screen === "account") {
   return (
     <main className="auth-screen account-screen">
       <button className="auth-back-button" type="button" onClick={goBack}>← Back</button>
-      <div className="auth-brand">deepwork</div>
+      <div className="auth-brand">
+        <img src="/deepwork-logo.png" alt="" />
+        <span>deepwork</span>
+      </div>
       <section className="auth-card account-card" aria-labelledby="account-title">
         <p className="account-eyebrow">YOUR ACCOUNT</p>
         <h1 id="account-title">Account</h1>
@@ -3065,7 +3068,10 @@ if (screen === "auth") {
         setAuthFeedback("");
         setScreen("welcome");
       }}>← Back</button>
-      <div className="auth-brand">deepwork</div>
+      <div className="auth-brand">
+        <img src="/deepwork-logo.png" alt="" />
+        <span>deepwork</span>
+      </div>
       <section className="auth-card" aria-labelledby="auth-title">
         <h1 id="auth-title">{isReset ? "Reset your password" : isNewPassword ? "Choose a new password" : isSignup ? "Create your account" : "Open Workspace"}</h1>
         <p className="auth-subtitle">{isReset ? "Enter your email and we’ll send you a reset link." : isNewPassword ? "Choose a new password for your account." : isSignup ? "A little space to focus, wherever you work." : "Sign in to your DeepWork account."}</p>
@@ -3186,6 +3192,10 @@ return (
       )`,
     }}
   >
+    <div className="welcome-brand" aria-label="DeepWork">
+      <img src="/deepwork-logo.png" alt="" />
+      <span>deepwork</span>
+    </div>
     <p>welcome {accountFirstName || "user"},</p>
 
     <button className="start-work">
