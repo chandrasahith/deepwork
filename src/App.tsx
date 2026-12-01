@@ -1341,7 +1341,7 @@ setSeconds(reworkSeconds);
         <p className="description">
           {isDesktopApp
             ? "Choose apps for your workspace, or start a timer on its own."
-            : "Run a timer here. App workspaces are available in the installed DeepWork desktop app."}
+            : "Run a timer here, or get the Windows app to work with desktop apps in DeepWork."}
         </p>
 
 <div
@@ -1357,6 +1357,18 @@ setSeconds(reworkSeconds);
       {String(seconds).padStart(2, "0")}
     </strong>
   </div>
+  {!isDesktopApp && (
+    <section className="browser-download-promo" aria-labelledby="browser-download-title">
+      <p className="browser-download-eyebrow">WORK WITH DESKTOP APPS</p>
+      <h2 id="browser-download-title">Use your real apps</h2>
+      <p className="browser-download-copy">
+        Download DeepWork for Windows to add supported apps to your workspace and switch between them during a focus session.
+      </p>
+      <a className="browser-download-link" href={windowsDownloadHref}>
+        Download for Windows <span aria-hidden="true">↗</span>
+      </a>
+    </section>
+  )}
   {applications.length > 0 && (
   <div className="selected-apps-inside">
     <div className="selected-apps-inside-header">
@@ -1687,7 +1699,9 @@ try {
 }
 
 >
-  {applications.length === 0 ? "Start timer" : "Start Session"}
+  {applications.length === 0
+    ? (isDesktopApp ? "Start timer" : "Continue with timer only")
+    : "Start Session"}
 </button>
 
         
@@ -3276,7 +3290,7 @@ if (!isDesktopApp && screen === "welcome") {
             <button type="button" className="landing-primary-cta" onClick={() => navigateTo("timer")}>
               Try the browser timer <span aria-hidden="true">→</span>
             </button>
-            <a className="landing-secondary-cta" href={windowsDownloadHref} target="_blank" rel="noreferrer">
+            <a className="landing-secondary-cta" href={windowsDownloadHref}>
               Get the Windows app
             </a>
           </div>
@@ -3351,7 +3365,7 @@ if (!isDesktopApp && screen === "welcome") {
             <h2>Bring your apps into focus.</h2>
             <p>The Windows app adds selected app workspaces and native app switching.</p>
           </div>
-          <a href={windowsDownloadHref} target="_blank" rel="noreferrer">
+          <a href={windowsDownloadHref}>
             Download for Windows <span aria-hidden="true">↗</span>
           </a>
         </div>

@@ -3,7 +3,6 @@
 DeepWork is a focus timer and workspace for keeping a planned work session in view. The project provides a browser experience and a Windows desktop app. Both can manage tasks and session history; the Windows app also has native desktop application embedding and switching.
 
 ## What it does
-
 - Set a countdown and run a focus session with or without a task.
 - Use timer-only mode when no applications are selected. In the Windows app, this mode uses DeepWork's strict focus behavior. In a browser, the timer pauses when the page loses focus; the browser cannot intercept Windows shortcuts or control other desktop applications.
 - In the Windows app, select supported applications to bring their windows into the DeepWork workspace and switch between them during a session.

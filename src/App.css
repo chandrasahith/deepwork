@@ -68,11 +68,14 @@ body {
   opacity: 0.65;
 }
 .welcome-download-link {
-  margin-top: 24px;
-  color: #a5a7ad;
+  position: absolute;
+  right: 32px;
+  bottom: 28px;
+  padding: 8px 10px;
+  color: #8f9095;
+  font: inherit;
   font-size: 13px;
-  text-decoration: underline;
-  text-underline-offset: 4px;
+  text-decoration: none;
   transition: color .18s ease;
 }
 .welcome-download-link:hover { color: #f2f2f2; }
@@ -949,6 +952,57 @@ body {
 
   flex-shrink: 0;
   margin-top: 120px;
+}
+
+.browser-download-promo {
+  padding: 17px 20px 14px;
+  text-align: center;
+}
+
+.browser-download-eyebrow {
+  margin: 0 0 8px;
+  color: #aeb8e7;
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: .16em;
+}
+
+.browser-download-promo h2 {
+  margin: 0;
+  color: #f1f1f3;
+  font-size: 19px;
+  font-weight: 450;
+  letter-spacing: -.035em;
+}
+
+.browser-download-copy {
+  max-width: 290px;
+  margin: 8px auto 12px;
+  color: #a4a5aa;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.browser-download-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: #c1b7ff;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  transition: color 160ms ease;
+}
+
+.browser-download-link:hover {
+  color: #eeeaff;
+}
+
+.browser-download-link:focus-visible {
+  outline: 2px solid #9caaff;
+  outline-offset: 3px;
 }
 
 .duration-strip {

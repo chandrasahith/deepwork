@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="880" viewBox="0 0 1600 880" role="img" aria-labelledby="title desc">
+  <title id="title">DeepWork page flow</title>
+  <desc id="desc">The Welcome workspace offers Work, Tasks, and History. Work leads to task and timer setup, then the Add Apps step changes by platform. The Windows app lets users select desktop apps and start a workspace session. In a browser, the app step offers a Windows download page on the same site or lets the user continue with a timer-only session.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M1 1L8 5 1 9" fill="none" stroke="#9B87F5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect width="1600" height="880" fill="#101116"/>
+
+  <g font-family="Inter, Segoe UI, Arial, sans-serif">
+    <text x="64" y="73" fill="#B5A5FF" font-size="13" font-weight="500" letter-spacing="2.2">DEEPWORK · PROPOSED PAGE FLOW</text>
+    <text x="64" y="119" fill="#F2F0F7" font-size="34" font-weight="500">One workspace. Two ways to focus.</text>
+    <text x="64" y="153" fill="#A6A3B0" font-size="17" font-weight="400">Keep Work, Tasks, and History in the same app. Adapt the Add Apps step to the platform.</text>
+
+    <g aria-label="Welcome workspace navigation">
+      <rect x="60" y="214" width="250" height="410" rx="18" fill="#17171F" stroke="#393743"/>
+      <text x="84" y="250" fill="#B5A5FF" font-size="12" font-weight="500" letter-spacing="1.5">WELCOME USER</text>
+      <text x="84" y="284" fill="#F2F0F7" font-size="23" font-weight="500">Your workspace</text>
+      <text x="84" y="310" fill="#9693A1" font-size="14">Main navigation</text>
+      <rect x="80" y="338" width="210" height="54" rx="11" fill="#252136" stroke="#7463B5"/>
+      <rect x="80" y="338" width="3" height="54" rx="1.5" fill="#A997FF"/>
+      <text x="101" y="372" fill="#F2F0F7" font-size="17" font-weight="500">Work</text>
+      <text x="101" y="438" fill="#D4D1DC" font-size="17" font-weight="400">Tasks</text>
+      <line x1="80" y1="458" x2="290" y2="458" stroke="#302F38"/>
+      <text x="101" y="501" fill="#D4D1DC" font-size="17" font-weight="400">History</text>
+      <line x1="80" y1="521" x2="290" y2="521" stroke="#302F38"/>
+      <text x="84" y="580" fill="#9693A1" font-size="13">One entry point for both versions.</text>
+    </g>
+
+    <g aria-label="Work session setup">
+      <rect x="360" y="214" width="360" height="410" rx="18" fill="#17171F" stroke="#393743"/>
+      <text x="384" y="250" fill="#B5A5FF" font-size="12" font-weight="500" letter-spacing="1.5">WORK</text>
+      <text x="384" y="284" fill="#F2F0F7" font-size="23" font-weight="500">Set up a session</text>
+      <text x="384" y="310" fill="#9693A1" font-size="14">Choose what to work on</text>
+
+      <rect x="384" y="334" width="312" height="68" rx="10" fill="#1C1B24"/>
+      <circle cx="408" cy="368" r="7" fill="#8F7CE8"/>
+      <text x="428" y="364" fill="#E7E4EF" font-size="16" font-weight="500">Choose a task</text>
+      <text x="428" y="385" fill="#9693A1" font-size="13">Pick or add a task</text>
+
+      <rect x="384" y="417" width="312" height="68" rx="10" fill="#1C1B24"/>
+      <circle cx="408" cy="451" r="7" fill="#8F7CE8"/>
+      <text x="428" y="447" fill="#E7E4EF" font-size="16" font-weight="500">Set a timer</text>
+      <text x="428" y="468" fill="#9693A1" font-size="13">Choose the session length</text>
+
+      <rect x="384" y="500" width="312" height="68" rx="10" fill="#24212F" stroke="#5B4E89"/>
+      <circle cx="408" cy="534" r="7" fill="#B5A5FF"/>
+      <text x="428" y="530" fill="#F2F0F7" font-size="16" font-weight="500">Add apps</text>
+      <text x="428" y="551" fill="#AAA5B7" font-size="13">Options depend on the platform</text>
+      <text x="384" y="596" fill="#9693A1" font-size="13">Start from the main Work page.</text>
+    </g>
+
+    <g aria-label="Platform-specific Add Apps step">
+      <rect x="785" y="352" width="185" height="134" rx="16" fill="#1A1921" stroke="#514B60"/>
+      <text x="808" y="386" fill="#B5A5FF" font-size="12" font-weight="500" letter-spacing="1.2">ADD APPS</text>
+      <text x="808" y="419" fill="#F2F0F7" font-size="18" font-weight="500">Platform-aware</text>
+      <text x="808" y="445" fill="#A6A3B0" font-size="13">Same step, different</text>
+      <text x="808" y="464" fill="#A6A3B0" font-size="13">options.</text>
+    </g>
+
+    <path d="M310 419H360" fill="none" stroke="#7A7489" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M720 419H785" fill="none" stroke="#7A7489" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M970 386H991V275H1020" fill="none" stroke="#9B87F5" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M970 452H991V602H1020" fill="none" stroke="#9B87F5" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="1002" y="249" fill="#B5A5FF" font-size="12" font-weight="500">WINDOWS APP</text>
+    <text x="1002" y="584" fill="#B5A5FF" font-size="12" font-weight="500">BROWSER</text>
+
+    <g aria-label="Windows desktop flow">
+      <rect x="1020" y="180" width="240" height="190" rx="16" fill="#17171F" stroke="#393743"/>
+      <text x="1044" y="216" fill="#A6A3B0" font-size="12" font-weight="500" letter-spacing="1.2">WINDOWS DESKTOP</text>
+      <text x="1044" y="250" fill="#F2F0F7" font-size="21" font-weight="500">Select apps</text>
+      <text x="1044" y="280" fill="#AAA7B3" font-size="14">Choose Discord and</text>
+      <text x="1044" y="301" fill="#AAA7B3" font-size="14">other supported apps.</text>
+      <rect x="1044" y="322" width="82" height="25" rx="12" fill="#25212F"/>
+      <text x="1057" y="339" fill="#D7D0F2" font-size="12">Discord</text>
+
+      <rect x="1320" y="180" width="240" height="190" rx="16" fill="#17171F" stroke="#393743"/>
+      <text x="1344" y="216" fill="#A6A3B0" font-size="12" font-weight="500" letter-spacing="1.2">FOCUS SESSION</text>
+      <text x="1344" y="250" fill="#F2F0F7" font-size="21" font-weight="500">Start session</text>
+      <text x="1344" y="280" fill="#AAA7B3" font-size="14">Apps are available in</text>
+      <text x="1344" y="301" fill="#AAA7B3" font-size="14">the workspace and can</text>
+      <text x="1344" y="322" fill="#AAA7B3" font-size="14">be switched during work.</text>
+
+      <path d="M1260 275H1320" fill="none" stroke="#7A7489" stroke-width="1.5" marker-end="url(#arrow)"/>
+    </g>
+
+    <g aria-label="Browser flow">
+      <rect x="1020" y="450" width="300" height="330" rx="16" fill="#17171F" stroke="#393743"/>
+      <text x="1044" y="486" fill="#A6A3B0" font-size="12" font-weight="500" letter-spacing="1.2">BROWSER APP STEP</text>
+      <text x="1044" y="520" fill="#F2F0F7" font-size="20" font-weight="500">Show the Windows option</text>
+      <text x="1044" y="550" fill="#AAA7B3" font-size="14">The browser cannot embed</text>
+      <text x="1044" y="571" fill="#AAA7B3" font-size="14">desktop app windows.</text>
+
+      <rect x="1044" y="594" width="252" height="52" rx="11" fill="#9B87F5"/>
+      <text x="1062" y="626" fill="#171320" font-size="15" font-weight="500">Download for Windows</text>
+      <text x="1044" y="675" fill="#B5A5FF" font-size="13" font-weight="500">Same site: /download</text>
+
+      <line x1="1044" y1="696" x2="1296" y2="696" stroke="#393743"/>
+      <rect x="1044" y="710" width="252" height="46" rx="10" fill="#1E1D26" stroke="#514B60"/>
+      <text x="1062" y="739" fill="#E7E4EF" font-size="14" font-weight="500">Continue with timer only</text>
+
+      <rect x="1380" y="478" width="180" height="112" rx="14" fill="#1A1921" stroke="#514B60"/>
+      <text x="1400" y="510" fill="#B5A5FF" font-size="12" font-weight="500" letter-spacing="1">DOWNLOAD</text>
+      <text x="1400" y="540" fill="#F2F0F7" font-size="17" font-weight="500">Windows page</text>
+      <text x="1400" y="563" fill="#A6A3B0" font-size="12">deepwork-workspace.vercel.app</text>
+
+      <rect x="1380" y="640" width="180" height="112" rx="14" fill="#1A1921" stroke="#514B60"/>
+      <text x="1400" y="672" fill="#B5A5FF" font-size="12" font-weight="500" letter-spacing="1">BROWSER SESSION</text>
+      <text x="1400" y="702" fill="#F2F0F7" font-size="17" font-weight="500">Timer only</text>
+      <text x="1400" y="725" fill="#A6A3B0" font-size="13">Tasks and History stay</text>
+      <text x="1400" y="743" fill="#A6A3B0" font-size="13">available in the browser.</text>
+
+      <path d="M1320 620H1350V534H1380" fill="none" stroke="#9B87F5" stroke-width="1.5" marker-end="url(#arrow)"/>
+      <path d="M1320 733H1380" fill="none" stroke="#7A7489" stroke-width="1.5" marker-end="url(#arrow)"/>
+    </g>
+  </g>
+</svg>
