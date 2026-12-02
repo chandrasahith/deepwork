@@ -2,12 +2,20 @@
 
 DeepWork is a focus timer and workspace for keeping a planned work session in view. The project provides a browser experience and a Windows desktop app. Both can manage tasks and session history; the Windows app also has native desktop application embedding and switching.
 
+## Live site
+
+- Main site: [https://deepwork-workspace.vercel.app/](https://deepwork-workspace.vercel.app/)
+- Windows download page: [https://deepwork-workspace.vercel.app/download](https://deepwork-workspace.vercel.app/download)
+- Welcome screen: [https://deepwork-workspace.vercel.app/welcome](https://deepwork-workspace.vercel.app/welcome)
+
+These pages use the same Vercel project and domain. `/download` and `/welcome` are routes within the browser app, not separate deployments.
+
 ## What it does
 - Set a countdown and run a focus session with or without a task.
 - Use timer-only mode when no applications are selected. In the Windows app, this mode uses DeepWork's strict focus behavior. In a browser, the timer pauses when the page loses focus; the browser cannot intercept Windows shortcuts or control other desktop applications.
 - In the Windows app, select supported applications to bring their windows into the DeepWork workspace and switch between them during a session.
 - Keep tasks and session history on the device, and sign in with Supabase to sync that workspace data to the account.
-- Open the Windows download page at /download. Its button works once the matching installer has been attached to a GitHub Release.
+- Open the [Windows download page](https://deepwork-workspace.vercel.app/download). Its button works once the matching installer has been attached to a GitHub Release.
 
 ### Browser and desktop capabilities
 
@@ -40,7 +48,7 @@ When a Windows session ends, DeepWork restores applications that were already ru
 - **src-tauri/src/lib.rs** — native Windows commands for finding, launching, embedding, switching, and restoring application windows.
 - **src-tauri/tauri.conf.json** — Tauri app metadata, frontend commands, icons, and installer targets.
 - **supabase/migrations/20261130000000_user_workspace_data.sql** — workspace table and row-level security policy.
-- **vercel.json** — sends /download to the single-page app so it can render the Windows download screen.
+- **vercel.json** — sends /download and /welcome to the single-page app so it can render those screens on direct visits.
 
 ## Requirements
 
@@ -132,7 +140,9 @@ The configured Tauri bundle targets are all. Installer files are written below *
 4. Deploy the site.
 5. Add the deployed site origin to Supabase's allowed redirect URLs.
 
-The /download route is a page in the browser app. **vercel.json** rewrites that path to the app entry point, which then displays the Windows download page. Deploy the repository revision containing the route and rewrite before expecting /download to work.
+The stable public URL is [https://deepwork-workspace.vercel.app/](https://deepwork-workspace.vercel.app/). Vercel may also show generated Git branch and deployment URLs; use the stable project domain when sharing the site.
+
+The `/download` and `/welcome` routes are pages in the same browser app. **vercel.json** rewrites them to the app entry point, which renders the corresponding screen. If Production deployments are staged in Vercel, promote the Ready deployment to Production to assign the stable domain. Deploy the repository revision containing the routes and rewrites before expecting them to work.
 
 Vercel hosts the browser version; it does not build the Windows desktop installer.
 
@@ -149,7 +159,7 @@ To make that button download an installer:
 3. Make a copy named exactly **deepwork-windows-setup.exe**.
 4. Create a GitHub Release for the version and attach that file.
 
-The latest release must contain the asset with that exact filename. If the /download page loads but the button returns a 404, check that the latest GitHub Release has this asset. If /download itself returns a 404, check that Vercel deployed the revision containing **vercel.json** and the download page.
+The latest release must contain the asset with that exact filename. If the /download page loads but the button returns a 404, check that the latest GitHub Release has this asset. If /download or /welcome itself returns a 404, check that Vercel deployed the revision containing **vercel.json** and the app routes.
 
 ## Data and privacy notes
 
