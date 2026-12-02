@@ -29,7 +29,7 @@ type Application = {
 function App() {
     const isDesktopApp = isTauri();
     const currentPath = window.location.pathname.replace(/\/+$/, "") || "/";
-    const isBrowserWelcome = !isDesktopApp && currentPath === "/welcome";
+    const isBrowserWelcome = !isDesktopApp && (currentPath === "/" || currentPath === "/welcome");
     const windowsInstallerHref = "https://github.com/chandrasahith/deepwork/releases/latest/download/deepwork-windows-setup.exe";
     const windowsDownloadPageHref = import.meta.env.DEV
       ? `${window.location.origin}/download`
