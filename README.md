@@ -10,6 +10,20 @@ DeepWork is a focus timer and workspace for keeping a planned work session in vi
 
 These pages use the same Vercel project and domain. `/download` and `/welcome` are routes within the browser app, not separate deployments.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/landing-page.jpg" alt="DeepWork landing page" width="90%" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/workspace-timer.png" alt="DeepWork workspace and timer mode" width="49%" />
+  <img src="docs/screenshots/tasks.png" alt="DeepWork task list" width="49%" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/welcome.png" alt="DeepWork welcome screen" width="49%" />
+  <img src="docs/screenshots/windows-download.png" alt="DeepWork Windows download page" width="49%" />
+</p>
+
 ## What it does
 - Set a countdown and run a focus session with or without a task.
 - Use timer-only mode when no applications are selected. In the Windows app, this mode uses DeepWork's strict focus behavior. In a browser, the timer pauses when the page loses focus; the browser cannot intercept Windows shortcuts or control other desktop applications.

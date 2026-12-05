@@ -3223,14 +3223,20 @@ if (!isDesktopApp && screen === "download") {
           <p className="download-page-lede">
             Bring your selected desktop apps into a focused workspace, switch between them inside your session, and keep your tasks close.
           </p>
-          <a
-            className="download-page-button"
-            href={windowsInstallerHref}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Download for Windows <span aria-hidden="true">↓</span>
-          </a>
+          <div className="download-page-platforms">
+            <a
+              className="download-page-button"
+              href={windowsInstallerHref}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Download for Windows <span aria-hidden="true">↓</span>
+            </a>
+            <div className="download-page-mac-option" aria-label="Download for Mac, coming soon">
+              <span>Download for Mac</span>
+              <small>COMING SOON</small>
+            </div>
+          </div>
           <p className="download-page-meta">Version 0.1.0 <i /> 64-bit Windows installer <i /> .exe</p>
           <div className="download-page-divider" />
           <div className="download-page-steps">

@@ -1,0 +1,199 @@
+<div id="deepwork-portfolio-mock" aria-label="DeepWork portfolio project page mockup">
+  <style>
+    #deepwork-portfolio-mock {
+      --dw-bg: light-dark(#f7f6fa, #101115);
+      --dw-panel: light-dark(#ffffff, #191a20);
+      --dw-panel-raised: light-dark(#f0eef7, #202128);
+      --dw-line: light-dark(#dedce6, #30313a);
+      --dw-ink: light-dark(#191920, #f2f0f7);
+      --dw-muted: light-dark(#676775, #a2a1ad);
+      --dw-soft: light-dark(#878692, #777783);
+      --dw-lavender: #b6a8ff;
+      color-scheme: light dark;
+      color: var(--dw-ink);
+      background: var(--dw-bg);
+      font: 400 14px/1.6 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding: 24px clamp(18px, 5vw, 64px) 52px;
+      width: 100%;
+    }
+    #deepwork-portfolio-mock * { box-sizing: border-box; }
+    #deepwork-portfolio-mock .dw-wrap { max-width: 1080px; margin: 0 auto; }
+    #deepwork-portfolio-mock a { color: inherit; text-decoration: none; }
+    #deepwork-portfolio-mock .dw-header { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding-bottom: 18px; border-bottom: 1px solid var(--dw-line); }
+    #deepwork-portfolio-mock .dw-brand { display: inline-flex; align-items: center; gap: 9px; font-weight: 500; letter-spacing: -.02em; }
+    #deepwork-portfolio-mock .dw-mark { width: 24px; height: 24px; display: inline-grid; place-items: center; border: 1px solid var(--dw-lavender); color: var(--dw-lavender); font-size: 13px; line-height: 1; }
+    #deepwork-portfolio-mock .dw-nav { display: flex; align-items: center; gap: 22px; color: var(--dw-muted); font-size: 12px; }
+    #deepwork-portfolio-mock .dw-nav a:hover, #deepwork-portfolio-mock .dw-text-link:hover { color: var(--dw-ink); }
+    #deepwork-portfolio-mock .dw-hero { display: grid; grid-template-columns: 1.02fr .98fr; align-items: center; gap: clamp(30px, 5vw, 68px); padding: 62px 0 42px; }
+    #deepwork-portfolio-mock .dw-eyebrow { display: inline-flex; align-items: center; gap: 9px; color: var(--dw-lavender); font-size: 10px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; }
+    #deepwork-portfolio-mock .dw-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dw-lavender); }
+    #deepwork-portfolio-mock h1, #deepwork-portfolio-mock h2, #deepwork-portfolio-mock h3, #deepwork-portfolio-mock p { margin: 0; }
+    #deepwork-portfolio-mock h1 { margin-top: 17px; font-size: clamp(38px, 6vw, 68px); font-weight: 400; line-height: 1.03; letter-spacing: -.065em; }
+    #deepwork-portfolio-mock h1 em, #deepwork-portfolio-mock .dw-highlight { color: var(--dw-lavender); font-style: normal; }
+    #deepwork-portfolio-mock .dw-lede { max-width: 455px; margin-top: 18px; color: var(--dw-muted); font-size: 15px; line-height: 1.8; }
+    #deepwork-portfolio-mock .dw-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; margin-top: 25px; }
+    #deepwork-portfolio-mock .dw-button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 38px; padding: 0 16px; border: 1px solid var(--dw-line); border-radius: 999px; font-size: 12px; }
+    #deepwork-portfolio-mock .dw-button-primary { border-color: var(--dw-lavender); background: var(--dw-lavender); color: #17141f; }
+    #deepwork-portfolio-mock .dw-text-link { color: var(--dw-muted); font-size: 12px; }
+    #deepwork-portfolio-mock .dw-visual { min-width: 0; }
+    #deepwork-portfolio-mock .dw-window { overflow: hidden; border: 1px solid var(--dw-line); border-radius: 15px; background: var(--dw-panel); }
+    #deepwork-portfolio-mock .dw-window-bar { display: flex; align-items: center; gap: 6px; height: 35px; padding: 0 13px; border-bottom: 1px solid var(--dw-line); color: var(--dw-soft); font-size: 10px; }
+    #deepwork-portfolio-mock .dw-window-bar span:last-child { margin-left: auto; }
+    #deepwork-portfolio-mock .dw-window-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dw-line); }
+    #deepwork-portfolio-mock .dw-window-body { display: grid; grid-template-columns: 120px 1fr; min-height: 218px; }
+    #deepwork-portfolio-mock .dw-app-list { padding: 15px 11px; border-right: 1px solid var(--dw-line); color: var(--dw-soft); font-size: 10px; }
+    #deepwork-portfolio-mock .dw-app-list strong { display: block; margin-bottom: 12px; color: var(--dw-muted); font-size: 9px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; }
+    #deepwork-portfolio-mock .dw-app-list span { display: block; padding: 7px 8px; border-radius: 6px; }
+    #deepwork-portfolio-mock .dw-app-list span:first-of-type { background: color-mix(in srgb, var(--dw-lavender) 15%, transparent); color: var(--dw-ink); }
+    #deepwork-portfolio-mock .dw-timer { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px 18px; text-align: center; }
+    #deepwork-portfolio-mock .dw-timer-label { color: var(--dw-muted); font-size: 9px; letter-spacing: .12em; }
+    #deepwork-portfolio-mock .dw-time { margin: 8px 0 13px; font-size: 46px; font-weight: 300; line-height: 1; letter-spacing: -.07em; font-variant-numeric: tabular-nums; }
+    #deepwork-portfolio-mock .dw-track { width: min(100%, 220px); height: 3px; overflow: hidden; background: var(--dw-line); }
+    #deepwork-portfolio-mock .dw-track i { display: block; width: 68%; height: 100%; background: var(--dw-lavender); }
+    #deepwork-portfolio-mock .dw-placeholder { margin-top: 13px; color: var(--dw-soft); font-size: 9px; }
+    #deepwork-portfolio-mock .dw-stack { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 15px; }
+    #deepwork-portfolio-mock .dw-tag { padding: 4px 9px; border: 1px solid var(--dw-line); border-radius: 999px; color: var(--dw-muted); font-size: 10px; }
+    #deepwork-portfolio-mock .dw-meta { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; padding: 17px 0 21px; border-top: 1px solid var(--dw-line); border-bottom: 1px solid var(--dw-line); }
+    #deepwork-portfolio-mock .dw-meta span { display: block; color: var(--dw-soft); font-size: 9px; letter-spacing: .08em; text-transform: uppercase; }
+    #deepwork-portfolio-mock .dw-meta strong { display: block; margin-top: 3px; font-size: 12px; font-weight: 400; }
+    #deepwork-portfolio-mock .dw-section { padding: 48px 0; border-bottom: 1px solid var(--dw-line); }
+    #deepwork-portfolio-mock .dw-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; margin-bottom: 22px; }
+    #deepwork-portfolio-mock h2 { font-size: clamp(23px, 3vw, 32px); font-weight: 400; line-height: 1.15; letter-spacing: -.045em; }
+    #deepwork-portfolio-mock h3 { font-size: 14px; font-weight: 500; letter-spacing: -.015em; }
+    #deepwork-portfolio-mock .dw-section-note { max-width: 300px; color: var(--dw-soft); font-size: 11px; }
+    #deepwork-portfolio-mock .dw-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+    #deepwork-portfolio-mock .dw-copy { max-width: 450px; color: var(--dw-muted); font-size: 13px; line-height: 1.85; }
+    #deepwork-portfolio-mock .dw-copy + .dw-copy { margin-top: 12px; }
+    #deepwork-portfolio-mock .dw-feature-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 25px; }
+    #deepwork-portfolio-mock .dw-feature { padding-top: 14px; border-top: 1px solid var(--dw-line); }
+    #deepwork-portfolio-mock .dw-feature-index { display: block; margin-bottom: 12px; color: var(--dw-lavender); font-size: 10px; letter-spacing: .08em; }
+    #deepwork-portfolio-mock .dw-feature p { margin-top: 8px; color: var(--dw-muted); font-size: 11px; line-height: 1.75; }
+    #deepwork-portfolio-mock .dw-architecture { display: grid; grid-template-columns: repeat(4, 1fr); align-items: center; gap: 10px; }
+    #deepwork-portfolio-mock .dw-arch-node { padding: 13px 10px; border: 1px solid var(--dw-line); border-radius: 8px; text-align: center; }
+    #deepwork-portfolio-mock .dw-arch-node strong { display: block; font-size: 11px; font-weight: 500; }
+    #deepwork-portfolio-mock .dw-arch-node span { display: block; margin-top: 3px; color: var(--dw-soft); font-size: 9px; }
+    #deepwork-portfolio-mock .dw-arrow { color: var(--dw-lavender); text-align: center; }
+    #deepwork-portfolio-mock .dw-challenge { display: grid; grid-template-columns: .8fr 1.2fr; gap: 35px; align-items: start; }
+    #deepwork-portfolio-mock .dw-challenge blockquote { margin: 0; padding-left: 17px; border-left: 2px solid var(--dw-lavender); font-size: 17px; line-height: 1.55; letter-spacing: -.025em; }
+    #deepwork-portfolio-mock .dw-footer { display: flex; justify-content: space-between; gap: 16px; padding-top: 21px; color: var(--dw-soft); font-size: 10px; }
+    @media (max-width: 640px) {
+      #deepwork-portfolio-mock { padding: 18px 16px 34px; }
+      #deepwork-portfolio-mock .dw-nav { gap: 12px; font-size: 10px; }
+      #deepwork-portfolio-mock .dw-hero, #deepwork-portfolio-mock .dw-two-col, #deepwork-portfolio-mock .dw-challenge { grid-template-columns: 1fr; }
+      #deepwork-portfolio-mock .dw-hero { padding-top: 40px; }
+      #deepwork-portfolio-mock .dw-visual { order: -1; }
+      #deepwork-portfolio-mock .dw-window-body { grid-template-columns: 90px 1fr; }
+      #deepwork-portfolio-mock .dw-meta { gap: 10px; }
+      #deepwork-portfolio-mock .dw-meta strong { font-size: 10px; }
+      #deepwork-portfolio-mock .dw-section-head { display: block; }
+      #deepwork-portfolio-mock .dw-section-note { margin-top: 7px; }
+      #deepwork-portfolio-mock .dw-feature-grid { grid-template-columns: 1fr; gap: 18px; }
+      #deepwork-portfolio-mock .dw-architecture { grid-template-columns: 1fr; }
+      #deepwork-portfolio-mock .dw-arrow { transform: rotate(90deg); }
+    }
+  </style>
+  <div class="dw-wrap">
+    <header class="dw-header">
+      <a class="dw-brand" href="#deepwork-top" aria-label="Sahith portfolio home">
+        <span class="dw-mark" aria-hidden="true">✳</span>
+        <span>SAHITH</span>
+      </a>
+      <nav class="dw-nav" aria-label="Portfolio navigation">
+        <a href="#deepwork-details">Projects</a>
+        <a href="#deepwork-build">About</a>
+        <a href="#deepwork-contact">Contact</a>
+      </nav>
+    </header>
+
+    <main id="deepwork-top">
+      <section class="dw-hero" aria-labelledby="deepwork-title">
+        <div>
+          <span class="dw-eyebrow"><i class="dw-dot" aria-hidden="true"></i> Featured project · Windows desktop</span>
+          <h1 id="deepwork-title">DeepWork<br><em>Make room for focus.</em></h1>
+          <p class="dw-lede">A focus timer and workspace that brings selected Windows apps together for a more intentional work session.</p>
+          <div class="dw-actions">
+            <a class="dw-button dw-button-primary" href="https://deepwork-workspace.vercel.app/">Live browser app <span aria-hidden="true">↗</span></a>
+            <a class="dw-text-link" href="https://github.com/chandrasahith/deepwork">View source on GitHub ↗</a>
+          </div>
+          <div class="dw-stack" aria-label="Technologies">
+            <span class="dw-tag">React</span>
+            <span class="dw-tag">TypeScript</span>
+            <span class="dw-tag">Tauri</span>
+            <span class="dw-tag">Rust</span>
+            <span class="dw-tag">Windows API</span>
+            <span class="dw-tag">Supabase</span>
+          </div>
+        </div>
+
+        <div class="dw-visual" aria-label="Portfolio preview mockup">
+          <div class="dw-window">
+            <div class="dw-window-bar"><i class="dw-window-dot"></i><i class="dw-window-dot"></i><i class="dw-window-dot"></i><span>DeepWork workspace preview</span></div>
+            <div class="dw-window-body">
+              <div class="dw-app-list"><strong>Workspace</strong><span>Focus</span><span>Tasks</span><span>History</span><span>Windows app</span></div>
+              <div class="dw-timer">
+                <span class="dw-timer-label">FOCUS SESSION · PREVIEW</span>
+                <strong class="dw-time">25:00</strong>
+                <div class="dw-track" role="img" aria-label="Timer progress preview"><i></i></div>
+                <span class="dw-placeholder">Replace this mock preview with a real Windows workspace screenshot</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="dw-meta" aria-label="Project details">
+        <div><span>Role</span><strong>Product design & engineering</strong></div>
+        <div><span>Platform</span><strong>Browser + Windows desktop</strong></div>
+        <div><span>Focus</span><strong>Native app window management</strong></div>
+      </div>
+
+      <section class="dw-section" id="deepwork-details" aria-labelledby="deepwork-overview-title">
+        <div class="dw-section-head">
+          <h2 id="deepwork-overview-title">A quieter place to work.</h2>
+          <p class="dw-section-note">Project overview</p>
+        </div>
+        <div class="dw-two-col">
+          <p class="dw-copy">DeepWork gives a work session a clear shape: choose a task, set a timer, and keep the tools for that task close at hand.</p>
+          <p class="dw-copy">The browser version provides the timer and planning flow. The Windows desktop app adds a native workspace for selected applications, with task and session history synced to an account when the user signs in.</p>
+        </div>
+      </section>
+
+      <section class="dw-section" aria-labelledby="deepwork-features-title">
+        <div class="dw-section-head">
+          <h2 id="deepwork-features-title">One project, two ways to focus.</h2>
+        </div>
+        <div class="dw-feature-grid">
+          <article class="dw-feature"><span class="dw-feature-index">01 / TIMER</span><h3>Focus session</h3><p>Run a calm countdown in the browser or desktop app, with optional task context.</p></article>
+          <article class="dw-feature"><span class="dw-feature-index">02 / WINDOWS</span><h3>Native workspace</h3><p>Embed supported app windows, switch between them during the session, then restore their original state.</p></article>
+          <article class="dw-feature"><span class="dw-feature-index">03 / SYNC</span><h3>Tasks & history</h3><p>Keep workspace data on-device and sync tasks and session history through Supabase when signed in.</p></article>
+        </div>
+      </section>
+
+      <section class="dw-section" id="deepwork-build" aria-labelledby="deepwork-architecture-title">
+        <div class="dw-section-head">
+          <h2 id="deepwork-architecture-title">How it’s built.</h2>
+          <p class="dw-section-note">The browser and native layers work together.</p>
+        </div>
+        <div class="dw-architecture" role="img" aria-label="Architecture flow: React and TypeScript to Tauri IPC to Rust and Windows API, with optional Supabase sync">
+          <div class="dw-arch-node"><strong>React + TypeScript</strong><span>Interface & session flow</span></div><span class="dw-arrow" aria-hidden="true">→</span>
+          <div class="dw-arch-node"><strong>Tauri IPC</strong><span>Frontend to native commands</span></div><span class="dw-arrow" aria-hidden="true">→</span>
+          <div class="dw-arch-node"><strong>Rust + Win32</strong><span>Find, embed, switch, restore</span></div>
+        </div>
+        <p class="dw-copy" style="margin-top: 16px;">Supabase provides optional account sync for tasks and session history; executable paths stay on the device.</p>
+      </section>
+
+      <section class="dw-section dw-challenge" aria-labelledby="deepwork-challenge-title">
+        <div>
+          <span class="dw-eyebrow">ENGINEERING CHALLENGE</span>
+          <h2 id="deepwork-challenge-title" style="margin-top: 8px;">Working with real desktop windows.</h2>
+        </div>
+        <blockquote>“The key challenge was coordinating React session state with Windows window handles—embedding the right window, keeping switching reliable, and restoring apps cleanly at the end.”</blockquote>
+      </section>
+
+      <footer class="dw-footer" id="deepwork-contact">
+        <span>DeepWork · Personal project</span>
+        <span>Built with React, TypeScript, Rust & Tauri</span>
+      </footer>
+    </main>
+  </div>
+</div>
